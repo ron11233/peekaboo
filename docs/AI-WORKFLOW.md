@@ -63,3 +63,13 @@ Newest last.
 - **Design choice:** An existing skill, from the same source as the others, rather than writing my own.
 - **Known risk:** It doesn't interview, so missing details may be filled in without asking. It publishes to the issue tracker, and expects tracker settings this project hasn't defined.
 - **Result:** Run on 2026-11-28. It asked me to confirm the test seams, then wrote a draft spec to a file, because I chose to review before publishing. The draft marks details that weren't agreed as proposed, and writing it exposed a flaw in the design: the hourly creation limit couldn't work once deleted Watches are erased.
+
+### 6. Added `to-tickets`, with an enrichment step before the agent
+
+- **Date:** 2026-11-28
+- **Files:** `.claude/skills/to-tickets/`, `skills-lock.json`
+- **Problem:** The spec needs splitting into small tickets, and I want to check that each one carries the correct idea before an agent writes code for it.
+- **Change:** Installed `to-tickets` from `mattpocock/skills` with `npx skills@latest add`, then changed the label and local-file status it applies from `ready-for-agent` to `ready-for-enrichment`.
+- **Design choice:** Edited the installed skill, so the label doesn't depend on me asking for it on each run.
+- **Known risk:** Updating the skill from upstream may overwrite the edit. Nothing enforces that an agent skips tickets that haven't been enriched. `to-spec` still applies `ready-for-agent`.
+- **Result:** Not yet observed.
