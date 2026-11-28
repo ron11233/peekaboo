@@ -72,4 +72,4 @@ Newest last.
 - **Change:** Installed `to-tickets` from `mattpocock/skills` with `npx skills@latest add`, then changed the label and local-file status it applies from `ready-for-agent` to `ready-for-enrichment`.
 - **Design choice:** Edited the installed skill, so the label doesn't depend on me asking for it on each run.
 - **Known risk:** Updating the skill from upstream may overwrite the edit. Nothing enforces that an agent skips tickets that haven't been enriched. `to-spec` still applies `ready-for-agent`.
-- **Result:** Not yet observed.
+- **Result:** Run on 2026-11-28. It proposed 19 tickets; some were too big, and after I asked for all of them to be small it split them into 34. It expected tracker settings this project hasn't written down, so I confirmed GitHub issues. It published the spec as parent issue #3 with 34 sub-issues (#4 to #37); a check on GitHub showed all 35 labelled `ready-for-enrichment` only. Whether agents wait for enrichment is not yet observed.

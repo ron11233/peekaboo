@@ -1,6 +1,6 @@
 # Spec: Peekaboo MVP
 
-Status: approved on 2026-11-28. Not yet published to the issue tracker.
+Status: approved on 2026-11-28. Published as issue #3, with its tickets as sub-issues.
 
 Details marked **(proposed)** were filled in while writing this spec, not discussed during design, and accepted when the spec was approved. Everything else was agreed during design. Terms follow the project glossary.
 
