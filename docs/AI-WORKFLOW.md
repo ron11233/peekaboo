@@ -72,4 +72,34 @@ Newest last.
 - **Change:** Installed `to-tickets` from `mattpocock/skills` with `npx skills@latest add`, then changed the label and local-file status it applies from `ready-for-agent` to `ready-for-enrichment`.
 - **Design choice:** Edited the installed skill, so the label doesn't depend on me asking for it on each run.
 - **Known risk:** Updating the skill from upstream may overwrite the edit. Nothing enforces that an agent skips tickets that haven't been enriched. `to-spec` still applies `ready-for-agent`.
-- **Result:** Run on 2026-11-28. It proposed 19 tickets; some were too big, and after I asked for all of them to be small it split them into 34. It expected tracker settings this project hasn't written down, so I confirmed GitHub issues. It published the spec as parent issue #3 with 34 sub-issues (#4 to #37); a check on GitHub showed all 35 labelled `ready-for-enrichment` only. Whether agents wait for enrichment is not yet observed.
+- **Result:** Run on 2026-11-28. It proposed 19 tickets; some were too big, and after I asked for all of them to be small it split them into 34. It expected tracker settings this project hasn't written down, so I confirmed GitHub issues. It published the spec as parent issue #3 with 34 sub-issues (#4 to #37); a check on GitHub showed all 35 labelled `ready-for-enrichment` only. On 2026-11-28 the first ticket, #4, was enriched: after a grilling session and my confirmation, the agent posted the agreed plan as a comment, left the description unchanged, and replaced the label with `ready-for-agent`. Whether agents wait for enrichment is not yet observed.
+
+### 7. Added the `grill-me` skill
+
+- **Date:** 2026-11-28
+- **Files:** `.claude/skills/grill-me/`, `skills-lock.json`
+- **Problem:** I asked to install `grill-me` and `grilling`; I didn't state a reason.
+- **Change:** Installed both from `mattpocock/skills` with `npx skills@latest add`. `grill-me` is new and only calls `grilling`, which was already installed; its files didn't change.
+- **Design choice:** An existing skill, from the same source as the others. Copied into the project for Claude Code, run non-interactively.
+- **Known risk:** `grill-me` skips `grill-with-docs`, so the trade-off table rule from entry 1 doesn't apply to it, and it doesn't call `domain-modeling`.
+- **Result:** Run on 2026-11-28 to plan ticket #4, with my request to show trade-offs and keep the decisions mine. It asked its decisions in rounds with trade-off tables. After I mentioned experience with TypeORM, it compared the two libraries and changed its recommendation from Kysely to TypeORM. After I confirmed the plan, it was posted on #4.
+
+### 8. Added my own `enricher` skill
+
+- **Date:** 2026-11-28
+- **File:** `.claude/skills/enricher/SKILL.md`
+- **Problem:** Enriching ticket #4 took a long prompt, and I want the same process for every ticket without repeating it.
+- **Change:** Wrote a skill that takes a ticket labelled `ready-for-enrichment`, reads the spec, grills me with trade-offs, and after I confirm the plan posts it as a comment and relabels the ticket `ready-for-agent`. It writes no code.
+- **Design choice:** A new skill that uses `grill-me`, which I asked for in place of the first version's direct call to `grilling`. It calls `grill-me` with the Skill tool, which needed the edit in entry 9. The trade-off table and plain-English pacing are written into it, so they don't depend on memory or on `grill-with-docs`. Only I can start it, because it publishes to GitHub.
+- **Known risk:** Writing no code is an instruction, not enforced. The trade-off table is now defined in two skills, which can drift apart.
+- **Result:** Not yet observed.
+
+### 9. Let the agent call `grill-me`
+
+- **Date:** 2026-11-28
+- **Files:** `.claude/skills/grill-me/SKILL.md`, `.claude/skills/enricher/SKILL.md`
+- **Problem:** I want `enricher` to run the real `grill-me` skill, but its `disable-model-invocation: true` setting let only me start it. Reading its file instead didn't count as running it.
+- **Change:** Removed that line from `grill-me`, and changed `enricher` to call it with the Skill tool.
+- **Design choice:** Removed the line only, without a hook that would refuse other agent calls, because an unwanted interview is easy to stop.
+- **Known risk:** The agent can now start `grill-me` at other times. Updating the skill from upstream may restore the line and break `enricher`'s call. The call is still an instruction, not enforced.
+- **Result:** In the same session `grill-me` appeared in the list of skills the agent can call. A run of `enricher` calling it is not yet observed.
