@@ -1,13 +1,13 @@
 ---
 name: enricher
-description: Enrich one ticket labelled ready-for-enrichment by grilling the user on its decisions, then post the agreed plan on the issue and label it ready-for-agent.
+description: Enrich one ticket labelled ready-for-enrichment, suggesting a split first if it is too big, by grilling the user on its decisions, then post the agreed plan on the issue and label it ready-for-agent.
 argument-hint: "<issue number>"
 disable-model-invocation: true
 ---
 
 Turn one ticket into a plan the user has decided on and can defend, so an agent can implement it.
 
-**Write no code.** Don't create or change application code, configuration or dependencies, and don't install anything. The outputs are one issue comment and a label change. The only file you may edit is `docs/AI-WORKFLOW.md`, when `CLAUDE.md` requires it.
+**Write no code.** Don't create or change application code, configuration or dependencies, and don't install anything. The outputs are one issue comment and a label change, or the new tickets of a split the user approved. The only file you may edit is `docs/AI-WORKFLOW.md`, when `CLAUDE.md` requires it.
 
 ## 1. Check the ticket
 
@@ -29,7 +29,30 @@ Look these up yourself before asking anything:
 
 Pay attention to spec details marked **(proposed)** or listed as undecided that this ticket touches. The user decides them.
 
-## 3. Grill
+## 3. Check the size
+
+Keep tickets small. Before grilling, judge whether this ticket is too big. Signs that it is:
+
+- it delivers more than one behaviour that could be verified on its own
+- it won't fit, with its tests, in one fresh agent session
+- it would make a pull request too large to review in one sitting
+- it has more than about five acceptance criteria, or criteria that don't depend on each other
+- it needs so many separate decisions that the plan would be hard to hold in mind
+
+Tell the user your verdict and the reason in a line or two. If the ticket is small enough, continue to the next step.
+
+If it is too big, suggest a split before asking any other question. For each new ticket, show its title, what it delivers, its acceptance criteria and what blocks it. Follow the slice rules and issue template in `.claude/skills/to-tickets/SKILL.md`: each ticket is a thin working slice, not one layer. Every original acceptance criterion must land in a new ticket. Show the trade-off between splitting and keeping it, then let the user decide.
+
+- **Keep it:** continue to the next step.
+- **Split it:** revise until the user approves the breakdown and the publishing below. Then:
+  1. Create the new issues, blockers first, labelled `ready-for-enrichment`, as sub-issues of the original's parent.
+  2. Set native blocking links, including moving the original's links onto the new tickets.
+  3. Comment on the original with links to its replacements, remove `ready-for-enrichment`, and close it as not planned. Leave its title and description unchanged.
+  4. Check the result on GitHub, report it, and ask which new ticket to enrich. Enrich it only once the user chooses.
+
+If grilling later shows that the ticket has grown too big, stop and suggest a split then.
+
+## 4. Grill
 
 Call the Skill tool with "grill-me", and follow it. If the call fails, stop and tell the user. The rules below extend that skill and the skills it calls, and win where they differ.
 
@@ -56,7 +79,7 @@ Always state what the recommendation costs. Keep each cell to one short line.
 
 Cover at least what the ticket builds and leaves to other tickets, the tools and libraries, the structure and behaviour, what happens on failure, and how the result is verified.
 
-## 4. Confirm the plan
+## 5. Confirm the plan
 
 When nothing is left open, show the whole plan:
 
@@ -67,7 +90,7 @@ When nothing is left open, show the whole plan:
 
 Ask the user to confirm it. If they change anything, show the updated plan and ask again. Publish only after an explicit yes to the latest version.
 
-## 5. Publish
+## 6. Publish
 
 1. Write the plan to a temporary file and post it as a new comment with `gh issue comment`. **Leave the issue title and description unchanged.** The implementing agent hasn't seen this conversation, so the comment must stand on its own. Start it with `## Agreed implementation plan`.
 2. GitHub notifies anyone named with `@`, so put package names such as `@nestjs/core` in backticks.
