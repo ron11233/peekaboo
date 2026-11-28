@@ -1,0 +1,240 @@
+# Spec: Peekaboo MVP
+
+Status: draft for review. Not yet published to the issue tracker.
+
+Details marked **(proposed)** were filled in while writing this spec and have not been agreed. Everything else was agreed during design. Terms follow the project glossary.
+
+## Problem Statement
+
+I care about one specific thing on a web page, such as a price or a stock message. To know when it changes, I have to keep reopening the page and comparing it from memory. I notice changes late or miss them, and I cannot tell the difference between "nothing changed" and "I stopped looking".
+
+## Solution
+
+A Chrome extension lets me pick an element on a public web page and create a Watch. The service shows me the value it can see, and once I confirm it as the Baseline, it Checks the Watch every 15 minutes, with my browser closed. I get an Alert by email when there is a Change, or when the Watch becomes Broken, so I am never left believing I am covered when I am not.
+
+## User Stories
+
+### Account
+1. As a visitor, I want to sign in with Google, so that I can use the service without another password.
+2. As a User, I want to stay signed in between browser sessions, so that I do not sign in for every Watch.
+3. As a User, I want to see and manage only my own Watches, so that my activity stays private.
+4. As a User, I want Alerts sent to the verified email of my Google account, so that I have nothing extra to set up.
+
+### Creating a Watch
+5. As a User, I want to pick an element by clicking it, so that I do not need to understand how the page is built.
+6. As a User, I want to see which element is highlighted before I select it, so that I pick the right one.
+7. As a User, I want to cancel picking, so that I can back out without creating anything.
+8. As a User, I want to watch pages whose content is rendered by JavaScript, so that modern sites work.
+9. As a User, I want to see that my new Watch is being checked, so that I know something is happening.
+10. As a User, I want the first Check to run ahead of scheduled Checks, so that I am not kept waiting.
+11. As a User, I want to see the value the service read, so that I can verify it matches what I meant.
+12. As a User, I want to confirm that value as the Baseline, so that Checks start from something I agreed to.
+13. As a User, I want to discard a Pending Watch whose value is wrong, so that I can try another element.
+14. As a User, I want to be told why a value could not be read, so that I know whether to try again.
+15. As a User, I want to be refused clearly when the page address is not allowed, so that I understand the limit.
+16. As a User, I want to be told when I have reached my Watch limit, so that I can delete one.
+17. As a User, I want to be told when I am creating Watches too quickly, so that I know to wait.
+18. As a User, I want creation to fail visibly if the service cannot start the first Check, so that I do not wait for nothing.
+19. As a User, I want abandoned Pending Watches to disappear after 24 hours, so that they do not use up my limit.
+
+### Checking and Changes
+20. As a User, I want my Active Watches checked every 15 minutes, so that I hear about Changes soon.
+21. As a User, I want Checks to run while my browser is closed, so that I do not have to keep it open.
+22. As a User, I want differences in spacing and line breaks ignored, so that I get no meaningless Alerts.
+23. As a User, I want a different value looked at twice before it counts, so that a momentary glitch does not alert me.
+24. As a User, I want a value that keeps moving to still alert me with the latest value, so that fast changes are not lost.
+25. As a User, I want a value that returns to the Baseline on the second look to be ignored, so that flickers are not reported.
+26. As a User, I want the new value to become the Baseline after a Change, so that I hear about the next one too.
+27. As a User, I want a Check to read only the element I picked, so that other items with the same value do not confuse it.
+28. As a User, I want a Failure never reported as a Change, so that I can trust Alerts.
+
+### Alerts
+29. As a User, I want an email showing the old value, the new value and the page link, so that I can act quickly.
+30. As a User, I want one Alert for each Change, so that I am not spammed.
+31. As a User, I want an Alert not to be lost when the email service is temporarily down, so that I still hear about the Change.
+32. As a User, I want page text shown safely in emails, so that a page cannot inject content into my inbox.
+
+### Failures and Broken Watches
+33. As a User, I want temporary problems retried with increasing waits, so that a short outage does not end my Watch.
+34. As a User, I want an Alert when my Watch becomes Broken, so that I know I am no longer covered.
+35. As a User, I want the Broken Alert to give the reason, so that I know what to do.
+36. As a User, I want "element not found" explained as possibly sold out or redesigned, so that I can go and look.
+37. As a User, I want a successful Check to reset the failure count, so that occasional problems do not add up.
+38. As a User, I want problems inside the service not to count against my Watch, so that it is not broken by mistake.
+39. As a User, I want to be told to create a new Watch after one is Broken, so that I know it will not recover.
+
+### Managing Watches
+40. As a User, I want to list my Watches with status, current value and last Change, so that I can see what is covered.
+41. As a User, I want to delete a Watch, so that checking and Alerts stop.
+42. As a User, I want deleting a Watch to erase its history, so that my data is not kept.
+
+### Operator
+43. As the operator, I want per-user limits, so that one User cannot use up capacity.
+44. As the operator, I want requests to one website paced, so that the service is less likely to be blocked.
+45. As the operator, I want internal network addresses blocked, so that Users cannot reach private systems.
+46. As the operator, I want time and size limits on page loading, so that one page cannot stall or crash a worker.
+47. As the operator, I want duplicate and late jobs to have no wrong effect, so that crashes and retries are safe.
+48. As the operator, I want to run more than one scheduler safely, so that restarts and deploys cause no harm.
+49. As the operator, I want each kind of work to scale separately, so that slow pages do not slow the API.
+50. As the operator, I want an alarm when work falls behind, fails repeatedly or stops being scheduled, so that I find problems before Users do.
+51. As the operator, I want to pause Alert sending, so that a bad release cannot email everyone.
+52. As the operator, I want old Check history removed, so that storage stays bounded.
+53. As the operator, I want to create and remove the cloud environment with one command, so that I pay only while using it.
+54. As the operator, I want a load test against a site I control, so that capacity claims are measured.
+
+## Implementation Decisions
+
+### Shape and modules
+- One TypeScript and NestJS codebase, run as separate services: API, scheduler, plain-request workers, browser workers and Alert sender. PostgreSQL is the only datastore. SQS carries jobs and SES sends email.
+- Modules: accounts, Watch management, scheduling, page reading, Check processing and Alert delivery. The extension holds element picking, selector building and the Watch screens.
+- Page reading has one interface with two implementations, plain request and browser. It returns either the cleaned text or a classified Failure.
+- Email sending, Google identity verification and website access sit behind interfaces that tests can replace.
+- No AI or model calls in server logic (ADR 0001).
+
+### API contract (proposed, apart from the set of actions)
+
+| Action | Request | Success | Refusals |
+|---|---|---|---|
+| Sign in | Google identity token | Access and refresh tokens | Invalid token |
+| Refresh sign-in | Refresh token | New access token | Invalid or expired |
+| Create Watch | Page address, selector, alternative selectors | Pending Watch identifier | Invalid input, address not allowed, limit reached, first Check could not be queued |
+| Get Watch | Identifier | Status, observed value or Failure reason | Not found |
+| Confirm Watch | Identifier | Active Watch | Not found, no value ready |
+| List Watches | None | Status, value and last Change for each | |
+| Delete Watch | Identifier | Empty | Not found |
+
+- Another User's Watch is reported as not found.
+- Confirming an already Active Watch succeeds without changing it.
+- Only web addresses using HTTP or HTTPS are accepted.
+- The extension polls Get Watch every 2 seconds while a Watch is Pending and gives up after 60 seconds with a "try again" message.
+- No editing or pausing.
+
+### Data model
+- **Users:** Google identity, email, limits.
+- **Watches:** owner, page address, website, selector, alternative selectors, reading method, observed value, Baseline, status (Pending, Active, Broken), interval, next due time, failure count, last Failure reason, last due time used, creation time.
+- **Checks:** Watch, due time, result (unchanged, changed, failed), value, Failure reason. Unique on Watch and due time. Kept 7 days.
+- **Changes:** Watch, old value, new value, time.
+- **Alerts:** Watch, type (Change or Broken), related Change, attempts, next attempt time (proposed), sent time.
+- **Scheduler record:** the last minute claimed.
+- **Creation log (proposed):** User and time of each creation, kept one hour. Deleting a Watch erases its rows, so the hourly creation limit cannot be counted from Watches.
+- Deleting a Watch erases its Checks, Changes and Alerts, including unsent ones.
+
+### Creating a Watch
+- The extension builds one selector, preferring an ID or data attribute over position, and saves the other candidates unused. IDs and class names that look generated are ranked low (proposed).
+- Limits: 20 Pending or Active Watches and 10 creations per hour, checked while the User's record is locked.
+- The Pending Watch is committed before its job is queued. If queuing fails, the request fails and the Watch is removed (proposed).
+- First Checks have their own queue with reserved capacity, consumed by browser-capable workers (proposed).
+- The worker tries a plain request, and uses the browser if the element is missing or empty (empty is proposed). The method is then fixed.
+- A first Check is not retried after a page problem. The Watch stays Pending with the reason (proposed).
+- A first Check result is stored only if the Watch is still Pending and has none (proposed).
+- Confirmation makes the observed value the Baseline, makes the Watch Active and sets the first due time at a random point within the interval.
+- Pending Watches are deleted after 24 hours.
+
+### Scheduling
+- Runs every minute. A run claims the current calendar minute, by database time, in the scheduler record; only one run per minute proceeds. Using the calendar minute is proposed, to avoid skipping a run that starts slightly early.
+- It works in batches of up to 10 (batch size proposed), each in its own transaction: lock due Active Watches oldest first, skipping locked ones, send, set the next due time for those sent, commit.
+- At most 60 Watches per website per run, delayed 0 to 59 seconds. A website means the host name (proposed). Websites that reached the cap are left out of later batches in that run.
+- A job carries the Watch identifier and its original due time.
+- The send call has a timeout and the database ends idle transactions after 30 seconds.
+- The scheduler also deletes expired Pending Watches and old Checks in small batches.
+
+### Processing a Check
+- Drop the job if the Watch is gone or not Active. Skip it if its due time is more than one interval old (threshold proposed).
+- Read the element. The selector must match exactly one element.
+- If the text differs from the Baseline, wait 10 seconds and load again.
+- In one transaction: lock the Watch, ignore the job unless it is newer than the last one used, record the Check, apply the result. The job is deleted from the queue afterwards.
+- Different on both looks: record a Change with the latest value, update the Baseline, create an Alert.
+- Equal to the Baseline on either look: reset the failure count and change nothing else.
+- Page problem on either look: increase the failure count and retry after 15 minutes, 1 hour, 4 hours, then 12 hours. The fifth consecutive Failure makes the Watch Broken and creates an Alert.
+- Our own errors save nothing. The job is redelivered up to 3 times (proposed), then dead-lettered with an alarm. Unrecognised errors count as our own (proposed).
+- Job visibility timeout is 2 minutes.
+
+### Reading pages
+- Browser reading returns the element's rendered visible text. Plain reading returns the element's text without script and style content, and may include hidden text. Both collapse whitespace and trim. Values over 2,000 characters are refused at creation (proposed).
+- Failure classification (rules proposed):
+
+| Reason | Signal |
+|---|---|
+| Page gone | Not-found or gone response |
+| Blocked | Forbidden or too-many-requests response, or a recognised challenge page |
+| Unreachable | Name or connection error, server error, timeout |
+| Element not found | Page loads but the selector matches none or several elements, or the text is empty |
+
+- Limits: 30 seconds, 5 MB page, no images, video or fonts, a fresh browser context per Check, browser restart every 100 pages.
+- Internal, loopback and link-local addresses are refused, including after redirects and for browser sub-requests. The connection uses the address that was checked (proposed). Network rules form a second layer.
+- Website access is paced by the scheduler only.
+
+### Alerts
+- Created in the same transaction as the Change or the Broken status.
+- The sender locks one unsent Alert, skipping locked ones, sends it, marks it sent and commits.
+- A failed send is recorded and retried later, up to 5 attempts, then set aside with an alarm (numbers proposed). The send call has a timeout.
+- A crash between sending and committing can send a duplicate. This is accepted.
+- A configuration switch pauses sending. Unsent Alerts wait.
+- Page text is escaped.
+
+### Sign-in
+- Google sign-in, after which the service issues its own tokens.
+
+### Operations
+- Containers on ECS Fargate, PostgreSQL on RDS, Terraform with state in S3. The environment is temporary.
+- Workers scale on queue backlog.
+- GitHub Actions runs tests on every push. Deployment is manual.
+- CloudWatch alarms, with proposed thresholds: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes.
+
+## Testing Decisions
+
+A good test acts through the system's outer edges and asserts only on what a User or operator could observe: API responses, delivered emails and alarms raised. It does not depend on internal structure.
+
+### Seam 1: the whole backend
+Real API, scheduler, workers, Alert sender, PostgreSQL and a local queue. Replaced: websites (a fake shop whose content the test sets), email (a fake inbox) and Google identity.
+
+Test controls, available only in test environments:
+- run the scheduler on demand
+- make a Watch due now
+- shorten the wait before the second look
+- deliver a job twice, and crash the Alert sender at a chosen point
+- allow the fake shop through address blocking while other internal addresses stay blocked
+
+Behaviour to cover: creation and confirmation; limits, including concurrent creation and create-then-delete; Change, flicker and third value; duplicate, late and outdated jobs; Failure backoff, Broken and reset; our own errors; two schedulers; per-website pacing; Alert retry and duplicate window; pause switch; deletion during a Check; blocked addresses and redirects; page limits; both reading methods; retention.
+
+### Seam 2: the selector builder
+Given a sample page and a clicked element, the selector matches exactly that element. Cover stable and generated IDs, data attributes, repeated items and position-only cases.
+
+Small unit tests are allowed for tricky pure logic such as address blocking. There is no prior art: the repository has no code yet. The load test runs 10,000 Watches across many host names on the fake shop with a fake email sender, and is separate from the test suite.
+
+## Out of Scope
+
+- Logged-in pages and anti-bot evasion; Amazon is not required to work
+- Typed values, price ranges and other conditions
+- Intervals chosen by the User, including 1 minute
+- Web Push and other channels
+- Editing or pausing Watches
+- Recovery of Broken Watches
+- Fallback between selectors, similarity or AI matching
+- Switching a Watch's reading method
+- Loading a shared page once for several Watches
+- Payments and paid plans
+- Automatic deployment and automatic pausing of Alerts
+- Redis, DynamoDB and table partitioning
+
+## Further Notes
+
+### Undecided
+- How long a sign-in lasts.
+- Whether the MVP includes account deletion.
+- Whether emails carry an unsubscribe link.
+- Scale beyond 10,000 Watches.
+- AWS cost against the earlier budget of about $50 a month.
+
+### Known limitations
+- A position-only selector can read the wrong item.
+- A glitch lasting over 10 seconds is reported as a Change.
+- Pacing is approximate: backlogs, first Checks, second looks and redeliveries can exceed it.
+- One website supports at most 900 Watches at a 15 minute interval.
+- A page that always crashes a worker never becomes Broken.
+- If a plain request returns placeholder text, the User cannot ask for the browser method.
+- If our own error stops a first Check, the User sees only a timeout.
+- PostgreSQL is a single point of failure.
+
+### Build order
+Skeleton; core loop; extension; browser worker and email; failures and protection; AWS; load test. Nothing is deployed publicly before the protections are complete. SES needs a verified domain and approval to leave its sandbox. Docker Compose is not currently available on the development machine.
