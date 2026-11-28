@@ -1,8 +1,8 @@
 # Spec: Peekaboo MVP
 
-Status: draft for review. Not yet published to the issue tracker.
+Status: approved on 2026-11-28. Not yet published to the issue tracker.
 
-Details marked **(proposed)** were filled in while writing this spec and have not been agreed. Everything else was agreed during design. Terms follow the project glossary.
+Details marked **(proposed)** were filled in while writing this spec, not discussed during design, and accepted when the spec was approved. Everything else was agreed during design. Terms follow the project glossary.
 
 ## Problem Statement
 
