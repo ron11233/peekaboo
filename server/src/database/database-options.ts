@@ -8,6 +8,8 @@ export function databaseOptions(): DataSourceOptions {
   return {
     type: 'postgres',
     ...readDatabaseSettings(process.env),
+    // An attempt that gets no answer fails, so that it can be retried.
+    connectTimeoutMS: 10_000,
     entities: [User],
     migrations: [join(import.meta.dirname, '../migrations/*.js')],
     // The schema changes only through migrations.

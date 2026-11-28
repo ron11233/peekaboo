@@ -5,4 +5,6 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
-CMD ["npm", "run", "start:dev"]
+# start-dev.sh restores src/ from this copy.
+RUN cp -a src src.image
+CMD ["sh", "start-dev.sh"]
