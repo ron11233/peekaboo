@@ -103,3 +103,13 @@ Newest last.
 - **Design choice:** Removed the line only, without a hook that would refuse other agent calls, because an unwanted interview is easy to stop.
 - **Known risk:** The agent can now start `grill-me` at other times. Updating the skill from upstream may restore the line and break `enricher`'s call. The call is still an instruction, not enforced.
 - **Result:** In the same session `grill-me` appeared in the list of skills the agent can call. A run of `enricher` calling it is not yet observed.
+
+### 10. `enricher` checks ticket size first
+
+- **Date:** 2026-11-28
+- **File:** `.claude/skills/enricher/SKILL.md`
+- **Problem:** I want to keep tasks small, and enrichment accepted a ticket of any size.
+- **Change:** Added a step before grilling that judges whether the ticket is too big and, if so, suggests a split. After I approve it, the skill creates the new tickets, moves the blocking links and closes the original as replaced.
+- **Design choice:** The check comes before grilling, so no decisions are spent on a ticket that will be split. It reuses the slice rules and issue template of `to-tickets` rather than copying them.
+- **Known risk:** "Too big" is the agent's judgement. A split changes several issues, and a failure partway could leave them inconsistent. It depends on the path of the `to-tickets` file.
+- **Result:** Not yet observed.
