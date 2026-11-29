@@ -113,3 +113,23 @@ Newest last.
 - **Design choice:** The check comes before grilling, so no decisions are spent on a ticket that will be split. It reuses the slice rules and issue template of `to-tickets` rather than copying them.
 - **Known risk:** "Too big" is the agent's judgement. A split changes several issues, and a failure partway could leave them inconsistent. It depends on the path of the `to-tickets` file.
 - **Result:** Not yet observed.
+
+### 11. Added the `developer` subagent
+
+- **Date:** 2026-11-28
+- **File:** `.claude/agents/developer.md`
+- **Problem:** Developing ticket #4 took a long prompt and two approvals, and I want the same process as a reusable agent.
+- **Change:** The agent drafted instructions from the #4 session, and I reviewed them before the file was created. The subagent writes failing tests, commits them, implements, commits and reports back. It never pushes or merges.
+- **Design choice:** I removed both approval gates, so it works on its own. Committed tests stay frozen, so they can't be weakened to fit the code. It may install project dependencies inside the repo, but not system software or change anything outside it. Lessons from #4 are written in: fail fast, tests that survive later tickets, and running the documented commands for real.
+- **Known risk:** The rules are instructions, not enforced. The agent writes, reviews and freezes its own tests, so a weak test can slip through. A ticket that needs system software, like #4, would stop as blocked.
+- **Result:** First used to fix two QA findings on #4. It committed failing tests (`b9716e4`), then the fix (`e22ac2d`), left those tests unchanged and did not push. The calling session told it to leave my uncommitted files alone, and it continued. The host had no working Node 24, so it ran 80 of 84 tests and reported blocked, but committed anyway, against its rule not to commit failing code, and said so. All 84 passed when the calling session reran them on Node 24. One test checks the copied files but not the running code, which was verified separately. The run took about 1 hour 45 minutes.
+
+### 12. Added the `qa` subagent
+
+- **Date:** 2026-11-29
+- **File:** `.claude/agents/qa.md`
+- **Problem:** QA of ticket #4 was done from a one-off prompt, and I want the same checks as a reusable agent.
+- **Change:** The agent proposed thin instructions based on the #4 QA session, and I reviewed them before the file was created. The subagent tests a branch against the spec, the ticket and its comments, and returns PASS or FAIL with findings. The main session decides what to do next.
+- **Design choice:** It reports only findings of medium severity or higher. It never fixes anything or calls the developer. It has only `Bash` and `Read`, so it cannot start another agent or use the file editing tools. It adds no tests to the repo. Lessons from #4 are written in: experiment on a copy, and rerun failures that may come from the machine.
+- **Known risk:** `Bash` can still change files, so "never change the repository" is only an instruction. Severity is the agent's judgement, and a real problem rated minor is never reported.
+- **Result:** Not yet observed.
