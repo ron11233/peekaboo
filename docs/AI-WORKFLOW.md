@@ -143,3 +143,13 @@ Newest last.
 - **Design choice:** It reports only large or blocking findings. I kept that bar over "medium or higher", which `qa` uses. It never fixes anything and has only `Bash` and `Read`. Unlike `qa`, it is not told to run the full test suite. Lessons from the review are written in: read the next tickets, reproduce bugs, and try a simpler alternative before suggesting it.
 - **Known risk:** `Bash` can still change files, so "never change the repository" is only an instruction. What counts as large is the agent's judgement.
 - **Result:** First used on #4 at `1acc97a`. It returned APPROVE with two findings. It showed that a database query during application startup fails, which the earlier review had missed, and tried a simpler replacement. Its second suggestion was marked untested. It also ran the full test suite, which it was not told to do. Two of its commands were denied, and it did not retry them. The run took about 21 minutes.
+
+### 14. Added the `change-review` subagent
+
+- **Date:** 2026-11-29
+- **File:** `.claude/agents/change-review.md`
+- **Problem:** I had PR #41 explained and checked for upstream and downstream problems in a one-off session, and I want the same report as a reusable agent.
+- **Change:** The agent suggested an outline based on that session, and I approved it before the file was created. The subagent explains why a change was needed, whether it answers the issue, shows a diagram and a file list, and says whether upstream or downstream effects are a problem.
+- **Design choice:** It runs no tests, because other agents already cover that, so its verdict rests on reading and says so. It has only `Bash` and `Read`. Report sections have length limits, because I repeatedly asked for a shorter downstream section. Entries 11 to 13 are on the branch of PR #41, so this one is numbered 14.
+- **Known risk:** `Bash` can still change files or run tests, so those rules are only instructions. Problems that show only when the code runs can be missed: in the original session, the startup query failure was found by running the code.
+- **Result:** Not yet observed.
