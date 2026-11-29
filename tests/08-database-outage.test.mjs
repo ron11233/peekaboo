@@ -1,5 +1,5 @@
-// An API that starts while the database is unreachable answers 503 and recovers by itself.
-// [F5] recovers without a file edit or manual restart, [F6] answers 503 meanwhile.
+// An API that starts while the database is unreachable serves nothing and recovers by itself.
+// [F5] recovers without a file edit or manual restart, [F6] never reports healthy meanwhile.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { after, afterEach, test } from 'node:test';
@@ -26,19 +26,17 @@ afterEach(async () => {
   await waitForHealth(200).catch(() => {});
 });
 
-const assertDown = (response) => {
-  assert.equal(response.status, 503, response.text);
-  assert.equal(response.body.status, 'error');
-  assert.equal(response.body.details.database.status, 'down');
-};
+// Status 0: the API accepts no requests.
+const assertNotServing = (response) => assert.equal(response.status, 0, response.text);
 
-const waitForDown = () => waitForHealth(503, 60_000);
+// The old API may still be serving for a moment after the change that stops it.
+const waitUntilNotServing = () => waitForHealth(0, 60_000);
 
-// Every request during the outage must get a 503.
-async function assertDownFor(duration) {
+// No request during the outage may be served.
+async function assertNotServingFor(duration) {
   const deadline = Date.now() + duration;
   while (Date.now() < deadline) {
-    assertDown(await health());
+    assertNotServing(await health());
     await sleep(1000);
   }
 }
@@ -54,12 +52,12 @@ test('[F5] an API restarted during a long outage recovers by itself', async () =
   assert.equal((await inspect('api')).State.StartedAt, restarted.State.StartedAt, 'the API restarted');
 });
 
-test('[F6] an API restarted during an outage answers 503 for as long as it lasts', async () => {
+test('[F6] an API restarted during an outage serves nothing for as long as it lasts', async () => {
   await started();
   await composeOk(['stop', 'db']);
   await composeOk(['restart', 'api']);
-  await waitForDown();
-  await assertDownFor(OUTAGE_MS);
+  await waitUntilNotServing();
+  await assertNotServingFor(OUTAGE_MS);
   await composeOk(['start', 'db']);
   await waitForHealth(200, 45_000);
 });
@@ -87,8 +85,8 @@ test('[F5][F6] a source edit under watch during an outage does not stop the API 
     await withTempFile(path('server', 'src', 'zz-outage-probe.ts'), `export const probe = '${marker}';\n`, async () => {
       await waitFor('the API to see the edit', async () =>
         (await compose(['exec', '-T', 'api', 'grep', '-q', marker, '/app/dist/zz-outage-probe.js'])).code === 0, 60_000);
-      await waitForDown();
-      await assertDownFor(OUTAGE_MS);
+      await waitUntilNotServing();
+      await assertNotServingFor(OUTAGE_MS);
       await composeOk(['start', 'db']);
       await waitForHealth(200, 45_000);
       const recovered = await inspect('api');
@@ -103,25 +101,25 @@ test('[F5][F6] a source edit under watch during an outage does not stop the API 
   }
 });
 
-test('[F5][F6] an API started while the database is frozen answers 503, retries and recovers', async () => {
+test('[F5][F6] an API started while the database is frozen serves nothing, retries and recovers', async () => {
   await started();
   await composeOk(['pause', 'db']);
   await composeOk(['restart', 'api']);
-  await waitForDown();
+  await waitUntilNotServing();
   // A frozen database never refuses the connection: the API has to give up on an attempt itself.
   await waitFor('a failed connection attempt to be logged', async () =>
     /Unable to connect to the database/i.test(await logs('api')), 60_000);
-  assertDown(await health());
+  assertNotServing(await health());
   await composeOk(['unpause', 'db']);
   await waitForHealth(200, 45_000);
 });
 
-test('[F6][R2] with a wrong password the API keeps answering 503, never 200', async () => {
+test('[F6][R2] with a wrong password the API serves nothing', async () => {
   await started();
   await withSettings('api', { DATABASE_PASSWORD: 'wrong-password' }, async (files) => {
     await composeOk(['up', '-d', '--no-deps', '--force-recreate', 'api'], { files });
-    await waitForDown();
-    await assertDownFor(OUTAGE_MS);
+    await waitUntilNotServing();
+    await assertNotServingFor(OUTAGE_MS);
     const output = await logs('api');
     assert.match(output, /password authentication failed/i);
     assert.ok(!output.includes('wrong-password'), 'the password was printed');

@@ -1,17 +1,16 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DatabaseConnection } from './database/database-connection.js';
 import { databaseOptions } from './database/database-options.js';
 import { HealthModule } from './health/health.module.js';
 
 @Module({
   imports: [
     TypeOrmModule.forRootAsync({
-      // DatabaseConnection connects, so that the API listens while the database is unreachable.
-      useFactory: () => ({ ...databaseOptions(), manualInitialization: true }),
+      // Never gives up: the database may return at any time. The API starts only once it is
+      // connected, so that code running at startup can use the database.
+      useFactory: () => ({ ...databaseOptions(), retryAttempts: Infinity }),
     }),
     HealthModule,
   ],
-  providers: [DatabaseConnection],
 })
 export class AppModule {}

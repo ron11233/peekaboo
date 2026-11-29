@@ -14,7 +14,7 @@ This starts PostgreSQL, applies new migrations, then starts the API:
 curl http://localhost:3000/health
 ```
 
-It returns 200 if the API reaches the database within 3 seconds, otherwise 503. While the database is unreachable or rejects the login, the API keeps running and retrying, so look for the reason in its logs.
+It returns 200 if the API reaches the database within 3 seconds, otherwise 503. An API that starts while the database is unreachable or rejects the login keeps retrying and accepts no requests until it connects, so look for the reason in its logs.
 
 Editing a file in `server/src` restarts the API. A changed `package-lock.json` rebuilds it. The API (port 3000) and PostgreSQL (port 5432) accept connections from this machine only.
 
