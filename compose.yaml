@@ -1,0 +1,60 @@
+# Local development only. Start everything with:
+#   docker compose up --build --watch --force-recreate
+name: peekaboo
+
+# Local defaults. An optional .env file next to this one overrides the user,
+# password and database name. The host and port are those of the db service.
+# The password is a dummy for local use: never reuse it in the cloud.
+x-database-settings: &database-settings
+  DATABASE_HOST: db
+  DATABASE_PORT: 5432
+  DATABASE_USER: ${DATABASE_USER:-peekaboo}
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-peekaboo}
+  DATABASE_NAME: ${DATABASE_NAME:-peekaboo}
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-peekaboo}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-peekaboo}
+      POSTGRES_DB: ${DATABASE_NAME:-peekaboo}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the temporary server of a first start listens only on a socket.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Applies new migrations, then exits.
+  migrate:
+    build: ./server
+    command: ['npm', 'run', 'migration:run']
+    environment: *database-settings
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./server
+    init: true
+    environment: *database-settings
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    develop:
+      watch:
+        - action: sync
+          path: ./server/src
+          target: /app/src
+        - action: rebuild
+          path: ./server/package-lock.json
+
+volumes:
+  db-data:

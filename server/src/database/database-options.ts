@@ -1,0 +1,21 @@
+import { join } from 'node:path';
+import type { DataSourceOptions } from 'typeorm';
+import { User } from '../users/user.entity.js';
+import { readDatabaseSettings } from './database-settings.js';
+
+// Shared by the API and the TypeORM command line.
+export function databaseOptions(): DataSourceOptions {
+  return {
+    type: 'postgres',
+    ...readDatabaseSettings(process.env),
+    // An attempt that gets no answer fails, so that it can be retried.
+    connectTimeoutMS: 10_000,
+    entities: [User],
+    migrations: [join(import.meta.dirname, '../migrations/*.js')],
+    // The schema changes only through migrations.
+    synchronize: false,
+    // UUIDs come from gen_random_uuid(), which is built into PostgreSQL.
+    uuidExtension: 'pgcrypto',
+    installExtensions: false,
+  };
+}

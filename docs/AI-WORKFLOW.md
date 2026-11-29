@@ -114,6 +114,36 @@ Newest last.
 - **Known risk:** "Too big" is the agent's judgement. A split changes several issues, and a failure partway could leave them inconsistent. It depends on the path of the `to-tickets` file.
 - **Result:** Not yet observed.
 
+### 11. Added the `developer` subagent
+
+- **Date:** 2026-11-28
+- **File:** `.claude/agents/developer.md`
+- **Problem:** Developing ticket #4 took a long prompt and two approvals, and I want the same process as a reusable agent.
+- **Change:** The agent drafted instructions from the #4 session, and I reviewed them before the file was created. The subagent writes failing tests, commits them, implements, commits and reports back. It never pushes or merges.
+- **Design choice:** I removed both approval gates, so it works on its own. Committed tests stay frozen, so they can't be weakened to fit the code. It may install project dependencies inside the repo, but not system software or change anything outside it. Lessons from #4 are written in: fail fast, tests that survive later tickets, and running the documented commands for real.
+- **Known risk:** The rules are instructions, not enforced. The agent writes, reviews and freezes its own tests, so a weak test can slip through. A ticket that needs system software, like #4, would stop as blocked.
+- **Result:** First used to fix two QA findings on #4. It committed failing tests (`b9716e4`), then the fix (`e22ac2d`), left those tests unchanged and did not push. The calling session told it to leave my uncommitted files alone, and it continued. The host had no working Node 24, so it ran 80 of 84 tests and reported blocked, but committed anyway, against its rule not to commit failing code, and said so. All 84 passed when the calling session reran them on Node 24. One test checks the copied files but not the running code, which was verified separately. The run took about 1 hour 45 minutes. Second use, on 2026-11-29, applied a code review to #4. The calling session allowed changes to committed tests as far as the review described. It committed the tests (`b254c93`), then the fix (`1acc97a`), did not push, and reported 42 of 42 passing. One new test passed before the fix, which it reported. Another session ran the same suite at the same time, so it discarded the affected runs. A command to stop its own test processes was denied, and it used the task-stop tool. The run took about 1 hour 15 minutes.
+
+### 12. Added the `qa` subagent
+
+- **Date:** 2026-11-29
+- **File:** `.claude/agents/qa.md`
+- **Problem:** QA of ticket #4 was done from a one-off prompt, and I want the same checks as a reusable agent.
+- **Change:** The agent proposed thin instructions based on the #4 QA session, and I reviewed them before the file was created. The subagent tests a branch against the spec, the ticket and its comments, and returns PASS or FAIL with findings. The main session decides what to do next.
+- **Design choice:** It reports only findings of medium severity or higher. It never fixes anything or calls the developer. It has only `Bash` and `Read`, so it cannot start another agent or use the file editing tools. It adds no tests to the repo. Lessons from #4 are written in: experiment on a copy, and rerun failures that may come from the machine.
+- **Known risk:** `Bash` can still change files, so "never change the repository" is only an instruction. Severity is the agent's judgement, and a real problem rated minor is never reported.
+- **Result:** First used on #4 at `1acc97a`. It returned PASS with no findings: 42 of 42 tests passed, and its 14 deliberate breakages were all caught. It listed behaviour that had lost automated tests, worked on a copy and left the repository clean. The run took about 33 minutes.
+
+### 13. Added the `reviewer` subagent
+
+- **Date:** 2026-11-29
+- **File:** `.claude/agents/reviewer.md`
+- **Problem:** The code review of PR #41 was done from a one-off prompt, and I want the same review as a reusable agent.
+- **Change:** The agent proposed instructions based on that review session, and I approved them before the file was created. The subagent reviews a branch for correctness, simplicity and maintainability, and returns APPROVE or REQUEST CHANGES with suggested changes.
+- **Design choice:** It reports only large or blocking findings. I kept that bar over "medium or higher", which `qa` uses. It never fixes anything and has only `Bash` and `Read`. Unlike `qa`, it is not told to run the full test suite. Lessons from the review are written in: read the next tickets, reproduce bugs, and try a simpler alternative before suggesting it.
+- **Known risk:** `Bash` can still change files, so "never change the repository" is only an instruction. What counts as large is the agent's judgement.
+- **Result:** First used on #4 at `1acc97a`. It returned APPROVE with two findings. It showed that a database query during application startup fails, which the earlier review had missed, and tried a simpler replacement. Its second suggestion was marked untested. It also ran the full test suite, which it was not told to do. Two of its commands were denied, and it did not retry them. The run took about 21 minutes.
+
 ### 14. Added the `change-review` subagent
 
 - **Date:** 2026-11-29
