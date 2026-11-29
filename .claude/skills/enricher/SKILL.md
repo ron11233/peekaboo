@@ -2,7 +2,6 @@
 name: enricher
 description: Enrich one ticket labelled ready-for-enrichment, suggesting a split first if it is too big, by grilling the user on its decisions, then post the agreed plan on the issue and label it ready-for-agent.
 argument-hint: "<issue number>"
-disable-model-invocation: true
 ---
 
 Turn one ticket into a plan the user has decided on and can defend, so an agent can implement it.
