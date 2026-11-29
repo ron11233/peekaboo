@@ -1,4 +1,5 @@
-# Local development only. Start everything with: docker compose up --build --watch
+# Local development only. Start everything with:
+#   docker compose up --build --watch --force-recreate
 name: peekaboo
 
 # Local defaults. An optional .env file next to this one overrides the user,
@@ -29,14 +30,11 @@ services:
       timeout: 3s
       retries: 30
 
-  # Applies new migrations, then exits. It runs on every start, so it also writes the new id
-  # that tells the API to drop files copied in earlier (see server/start-dev.sh).
+  # Applies new migrations, then exits.
   migrate:
     build: ./server
-    command: ['sh', '-c', 'cat /proc/sys/kernel/random/uuid > /session/id && exec npm run migration:run']
+    command: ['npm', 'run', 'migration:run']
     environment: *database-settings
-    volumes:
-      - session:/session
     depends_on:
       db:
         condition: service_healthy
@@ -45,8 +43,6 @@ services:
     build: ./server
     init: true
     environment: *database-settings
-    volumes:
-      - session:/session:ro
     ports:
       - '127.0.0.1:3000:3000'
     depends_on:
@@ -62,4 +58,3 @@ services:
 
 volumes:
   db-data:
-  session:

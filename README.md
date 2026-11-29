@@ -5,7 +5,7 @@ A service that watches parts of public web pages and tells you when they change.
 ## Run it
 
 ```sh
-docker compose up --build --watch
+docker compose up --build --watch --force-recreate
 ```
 
 This starts PostgreSQL, applies new migrations, then starts the API:
@@ -16,7 +16,12 @@ curl http://localhost:3000/health
 
 It returns 200 if the API reaches the database within 3 seconds, otherwise 503. While the database is unreachable or rejects the login, the API keeps running and retrying, so look for the reason in its logs.
 
-Editing a file in `server/src` restarts the API. Running the command again starts from the files on your disk. Keep `--build`: without it, starting the stack puts the API back on the source of the last build, even during a running watch. A changed `package-lock.json` rebuilds it. The API (port 3000) and PostgreSQL (port 5432) accept connections from this machine only.
+Editing a file in `server/src` restarts the API. A changed `package-lock.json` rebuilds it. The API (port 3000) and PostgreSQL (port 5432) accept connections from this machine only.
+
+Always start with the whole command:
+
+- `--build` builds the images from the files on your disk.
+- `--force-recreate` replaces the containers. Without it, Compose may reuse an API container that still holds files copied in by an earlier watch, so it runs code that differs from your disk, and `/health` still returns 200. The database container is replaced too; [its data](#data) is kept.
 
 ## One-time setup (macOS with Colima)
 
@@ -62,7 +67,7 @@ The schema changes only through migrations. To make one:
    ```
 
 3. Review the generated file.
-4. Run `docker compose up --build --watch` again to apply it.
+4. Stop the service and run `docker compose up --build --watch --force-recreate` again to apply it.
 
 ## Checks
 
