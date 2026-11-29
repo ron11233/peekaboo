@@ -133,3 +133,13 @@ Newest last.
 - **Design choice:** It reports only findings of medium severity or higher. It never fixes anything or calls the developer. It has only `Bash` and `Read`, so it cannot start another agent or use the file editing tools. It adds no tests to the repo. Lessons from #4 are written in: experiment on a copy, and rerun failures that may come from the machine.
 - **Known risk:** `Bash` can still change files, so "never change the repository" is only an instruction. Severity is the agent's judgement, and a real problem rated minor is never reported.
 - **Result:** Not yet observed.
+
+### 13. Added the `reviewer` subagent
+
+- **Date:** 2026-11-29
+- **File:** `.claude/agents/reviewer.md`
+- **Problem:** The code review of PR #41 was done from a one-off prompt, and I want the same review as a reusable agent.
+- **Change:** The agent proposed instructions based on that review session, and I approved them before the file was created. The subagent reviews a branch for correctness, simplicity and maintainability, and returns APPROVE or REQUEST CHANGES with suggested changes.
+- **Design choice:** It reports only large or blocking findings. I kept that bar over "medium or higher", which `qa` uses. It never fixes anything and has only `Bash` and `Read`. Unlike `qa`, it is not told to run the full test suite. Lessons from the review are written in: read the next tickets, reproduce bugs, and try a simpler alternative before suggesting it.
+- **Known risk:** `Bash` can still change files, so "never change the repository" is only an instruction. What counts as large is the agent's judgement.
+- **Result:** Not yet observed.
