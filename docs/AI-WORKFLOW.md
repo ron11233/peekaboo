@@ -113,3 +113,13 @@ Newest last.
 - **Design choice:** The check comes before grilling, so no decisions are spent on a ticket that will be split. It reuses the slice rules and issue template of `to-tickets` rather than copying them.
 - **Known risk:** "Too big" is the agent's judgement. A split changes several issues, and a failure partway could leave them inconsistent. It depends on the path of the `to-tickets` file.
 - **Result:** Not yet observed.
+
+### 14. Added the `change-review` subagent
+
+- **Date:** 2026-11-29
+- **File:** `.claude/agents/change-review.md`
+- **Problem:** I had PR #41 explained and checked for upstream and downstream problems in a one-off session, and I want the same report as a reusable agent.
+- **Change:** The agent suggested an outline based on that session, and I approved it before the file was created. The subagent explains why a change was needed, whether it answers the issue, shows a diagram and a file list, and says whether upstream or downstream effects are a problem.
+- **Design choice:** It runs no tests, because other agents already cover that, so its verdict rests on reading and says so. It has only `Bash` and `Read`. Report sections have length limits, because I repeatedly asked for a shorter downstream section. Entries 11 to 13 are on the branch of PR #41, so this one is numbered 14.
+- **Known risk:** `Bash` can still change files or run tests, so those rules are only instructions. Problems that show only when the code runs can be missed: in the original session, the startup query failure was found by running the code.
+- **Result:** Not yet observed.
