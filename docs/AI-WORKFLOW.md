@@ -162,7 +162,7 @@ Newest last.
 - **Change:** The agent proposed the flow, and I approved it before the file was created. The skill takes an issue number and a spec, runs `enricher`, starts a `change-review` preview beside `developer`, then runs `qa` and `reviewer`, ends with a second `change-review` report, and asks me before pushing and opening a pull request. It never merges.
 - **Design choice:** I limited the loop to 2 rounds to start with, instead of the 5 I first asked for. The same developer agent continues between rounds, while `qa` and `reviewer` start fresh. The main session passes findings on unchanged and fixes nothing itself. Only I can start the skill.
 - **Known risk:** The order and the round limit are instructions, not enforced. Runs are long: single agent runs have taken from 21 minutes to 1 hour 45 minutes. Stopping the developer after reading the preview throws away its work.
-- **Result:** Not yet observed.
+- **Result:** First used on 2026-11-29 on #5. The pre-checks passed and enrichment ran. It stopped before development because installing Node 24 and adding the LocalStack token needed a restart. The preview, development, QA and review steps have not run yet.
 
 ### 16. Let the agent call `enricher`
 
@@ -172,7 +172,7 @@ Newest last.
 - **Change:** Removed that line.
 - **Design choice:** The same change as entry 9 made to `grill-me`. It replaces the "only I can start it" choice in entry 8. Nothing is published without my confirmation of the plan.
 - **Known risk:** The agent can now start `enricher` at other times. That rule and the confirmation before publishing are instructions, not enforced.
-- **Result:** Not yet observed.
+- **Result:** On 2026-11-29 `ron-flow` called `enricher` on #5. The plan was posted after my confirmation.
 
 ### 17. Preview mode for `change-review`
 
@@ -182,4 +182,14 @@ Newest last.
 - **Change:** Added a preview mode that reports the expected change from the ticket and the existing code. The existing report gained a section on differences from the preview.
 - **Design choice:** Two reports from the same agent in a similar format, so they are easy to compare, over a preview written by the main session or a final report only. The preview runs beside the developer and doesn't block it.
 - **Known risk:** The preview is a guess and may mislead. It adds an agent run to every ticket.
+- **Result:** Not yet observed.
+
+### 18. `ron-flow` stops after enrichment
+
+- **Date:** 2026-11-29
+- **File:** `.claude/skills/ron-flow/SKILL.md`
+- **Problem:** After enriching #5, the plan was on the ticket, but development would have continued in a session still carrying the whole enrichment conversation.
+- **Change:** After enrichment the skill now always stops and tells me to type `/clear` and run it again. A run on a `ready-for-agent` ticket starts at the preview and development.
+- **Design choice:** A manual `/clear` over asking each time, or handing the rest to a fresh coordinator agent, which would be harder to follow. The agent found no way to clear the session itself.
+- **Known risk:** The stop is an instruction, not enforced, and each new ticket needs two commands.
 - **Result:** Not yet observed.

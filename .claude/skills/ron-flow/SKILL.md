@@ -1,6 +1,6 @@
 ---
 name: ron-flow
-description: Take one ticket from enrichment to a pull request - enrich it, preview the change, run developer, QA and reviewer for up to two rounds, report what was built, then ask before pushing.
+description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, run developer, QA and reviewer for up to two rounds, report what was built, then ask before pushing.
 argument-hint: "<issue number> [spec path]"
 disable-model-invocation: true
 ---
@@ -29,9 +29,9 @@ Then switch to `main` and update it with `git pull --ff-only`. If a branch or pu
 
 If the issue is labelled `ready-for-agent`, skip this step.
 
-Otherwise call the Skill tool with "enricher" and the issue number, tell it which spec to use, and follow it. Its "Don't start implementing" applies to enrichment only: once the plan is posted, continue here.
+Otherwise call the Skill tool with "enricher" and the issue number, tell it which spec to use, and follow it.
 
-Continue only if the issue is now labelled `ready-for-agent`. If enrichment split the ticket, wasn't confirmed or failed, stop.
+Then always stop, so development starts in a clean session. Don't start any agent. If the issue is now labelled `ready-for-agent`, tell the user to type `/clear` and then `/ron-flow` with the same arguments. If enrichment split the ticket, wasn't confirmed or failed, say so.
 
 ## 2. Preview and round 1
 
