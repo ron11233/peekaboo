@@ -4,11 +4,13 @@ A service that watches parts of public web pages and tells you when they change.
 
 ## Run it
 
+First [get a LocalStack token](#localstack-token). Then:
+
 ```sh
 docker compose up --build --watch --force-recreate
 ```
 
-This starts PostgreSQL, applies new migrations, then starts the API:
+This starts PostgreSQL and a local queue (LocalStack), applies new migrations, then starts the API:
 
 ```sh
 curl http://localhost:3000/health
@@ -16,12 +18,12 @@ curl http://localhost:3000/health
 
 It returns 200 if the API reaches the database within 3 seconds, otherwise 503. An API that starts while the database is unreachable or rejects the login keeps retrying and accepts no requests until it connects, so look for the reason in its logs.
 
-Editing a file in `server/src` restarts the API. A changed `package-lock.json` rebuilds it. The API (port 3000) and PostgreSQL (port 5432) accept connections from this machine only.
+Editing a file in `server/src` restarts the API. A changed `package-lock.json` rebuilds it. The API (port 3000), PostgreSQL (port 5432) and the queue (port 4566) accept connections from this machine only.
 
 Always start with the whole command:
 
 - `--build` builds the images from the files on your disk.
-- `--force-recreate` replaces the containers. Without it, Compose may reuse an API container that still holds files copied in by an earlier watch, so it runs code that differs from your disk, and `/health` still returns 200. The database container is replaced too; [its data](#data) is kept.
+- `--force-recreate` replaces the containers. Without it, Compose may reuse an API container that still holds files copied in by an earlier watch, so it runs code that differs from your disk, and `/health` still returns 200. The database and queue containers are replaced too; [the database's data](#data) is kept.
 
 ## One-time setup (macOS with Colima)
 
@@ -33,7 +35,26 @@ Always start with the whole command:
    "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]
    ```
 
-4. To type check, build or generate migrations, install Node 24 (for example from [nodejs.org](https://nodejs.org/en/download)).
+4. To type check, build, test or generate migrations, install Node 24 (for example from [nodejs.org](https://nodejs.org/en/download)).
+
+## LocalStack token
+
+The local queue is [LocalStack](https://www.localstack.cloud), which needs an account and an auth token. This project uses the free non-commercial plan (Hobby), so it needs another plan if it turns commercial.
+
+1. Sign up at [app.localstack.cloud](https://app.localstack.cloud) and copy your developer auth token.
+2. Add it to `~/.zshrc`, then open a new terminal:
+
+   ```sh
+   export LOCALSTACK_AUTH_TOKEN=your-token
+   ```
+
+Every program started from that shell can read the token. Never commit it, and don't share the output of `docker compose config` or `docker inspect`, which include it.
+
+Without a valid token the start command stops, and the `localstack` log says `License activation failed!` with the reason.
+
+## Local queue
+
+The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. No queues are created at startup, and queues and messages are lost when LocalStack restarts. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
 
 ## Settings
 
@@ -80,13 +101,20 @@ npm run build
 
 ## Tests
 
-From the repo root, with Node 24:
+From the repo root, with Node 24 and the [LocalStack token](#localstack-token):
 
 ```sh
+npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000 and 5432 and their own database, so your data is kept.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. A full run takes about 20 minutes.
+
+## CI
+
+GitHub Actions runs the type check, the build and all tests on every push ([workflow](.github/workflows/tests.yml)). A newer push to the same branch cancels the run in progress. A run is limited to 30 minutes.
+
+The workflow reads a LocalStack CI token from the repository secret `LOCALSTACK_AUTH_TOKEN`.
 
 ## Data
 
