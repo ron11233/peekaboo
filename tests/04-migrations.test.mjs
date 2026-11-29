@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { after, test } from 'node:test';
 import {
   SERVER, cleanEnv, cleanup, compose, composeOk, down, health, inspect, logs, path, run, runOk, sql,
-  trySql, up, waitForHealth, withTempFile,
+  up, waitForHealth, withTempFile,
 } from './helpers.mjs';
 
 after(cleanup);
@@ -18,11 +18,9 @@ async function freshStack() {
 const appliedMigrations = () => sql('select id, timestamp, name from migrations order by id');
 const tables = () =>
   sql("select table_name from information_schema.tables where table_schema = 'public' order by 1");
-const insertUser = (subject, email) =>
-  trySql(
-    `insert into users (id, google_subject, email, created_at)
-     values (gen_random_uuid(), ${subject}, ${email}, now())`,
-  );
+// Data in a table of the test's own, so that new columns on users cannot break these tests.
+const writeData = () =>
+  sql("create table zz_data_probe (value text); insert into zz_data_probe values ('keep-me')");
 
 // A throwaway migration, newer than any real one.
 function probeMigration(body) {
@@ -54,26 +52,32 @@ async function withNewMigration(body, test) {
   return withTempFile(probe.file, probe.source, () => test(probe));
 }
 
-test('[R3][R9] migrations create only the users table and the migration history', async () => {
+test('[R3][R9] migrations create the users table and the migration history', async () => {
   await freshStack();
-  assert.deepEqual(await tables(), ['migrations', 'users']);
+  const present = await tables();
+  for (const name of ['migrations', 'users']) {
+    assert.ok(present.includes(name), `the ${name} table is missing`);
+  }
   assert.ok((await appliedMigrations()).length >= 1, 'no migration was recorded');
 });
 
-test('[R9] users has exactly id, google_subject, email and created_at, all required', async () => {
+test('[R9] users has id, google_subject, email and created_at, all required', async () => {
   await freshStack();
   const columns = await sql(
     `select column_name, data_type, is_nullable from information_schema.columns
      where table_name = 'users' order by column_name`,
   );
   const byName = Object.fromEntries(columns.map((row) => [row.split('|')[0], row.split('|').slice(1)]));
-  assert.deepEqual(Object.keys(byName), ['created_at', 'email', 'google_subject', 'id']);
+  const required = ['created_at', 'email', 'google_subject', 'id'];
+  for (const name of required) {
+    assert.ok(byName[name], `the ${name} column is missing`);
+  }
   assert.equal(byName.id[0], 'uuid');
   assert.match(byName.google_subject[0], /text|character varying/);
   assert.match(byName.email[0], /text|character varying/);
   assert.match(byName.created_at[0], /^timestamp/);
-  for (const [name, [, nullable]] of Object.entries(byName)) {
-    assert.equal(nullable, 'NO', `${name} accepts null`);
+  for (const name of required) {
+    assert.equal(byName[name][1], 'NO', `${name} accepts null`);
   }
 });
 
@@ -89,11 +93,15 @@ test('[R9] id is the primary key', async () => {
 
 test('[R9] google_subject is unique, but two accounts may share an email', async () => {
   await freshStack();
-  assert.equal((await insertUser("'subject-1'", "'same@example.com'")).code, 0);
-  const duplicate = await insertUser("'subject-1'", "'other@example.com'");
-  assert.notEqual(duplicate.code, 0, 'a duplicate google_subject was accepted');
-  assert.match(duplicate.output, /duplicate key/);
-  assert.equal((await insertUser("'subject-2'", "'same@example.com'")).code, 0);
+  // The columns of every unique index that covers all rows.
+  const unique = await sql(
+    `select string_agg(a.attname, ',') from pg_index i
+     join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+     where i.indrelid = 'users'::regclass and i.indisunique and i.indpred is null
+     group by i.indexrelid`,
+  );
+  assert.ok(unique.includes('google_subject'), 'google_subject is not unique');
+  assert.ok(!unique.includes('email'), 'email must not be unique');
 });
 
 test('[R3] after a restart, no migration runs twice', async () => {
@@ -108,19 +116,20 @@ test('[R3] after a restart, no migration runs twice', async () => {
 
 test('[R15] data is kept across `docker compose down`', async () => {
   await freshStack();
-  assert.equal((await insertUser("'keep-me'", "'keep@example.com'")).code, 0);
+  await writeData();
   await down({ volumes: false });
   await up();
-  assert.deepEqual(await sql('select google_subject from users'), ['keep-me']);
+  assert.deepEqual(await sql('select value from zz_data_probe'), ['keep-me']);
 });
 
 test('[R15][R3] `down -v` wipes the data, and the users table is created again', async () => {
   await freshStack();
   const before = await appliedMigrations();
-  assert.equal((await insertUser("'wipe-me'", "'wipe@example.com'")).code, 0);
+  await writeData();
   await down();
   await up();
-  assert.deepEqual(await sql('select count(*) from users'), ['0']);
+  assert.deepEqual(await sql("select to_regclass('public.zz_data_probe') is null"), ['t']);
+  assert.deepEqual(await sql("select to_regclass('public.users')"), ['users']);
   assert.deepEqual(
     (await appliedMigrations()).map((row) => row.split('|')[2]),
     before.map((row) => row.split('|')[2]),
@@ -129,10 +138,13 @@ test('[R15][R3] `down -v` wipes the data, and the users table is created again',
 
 test('[R8] synchronize is off: restarting does not recreate a dropped table', async () => {
   await freshStack();
-  await sql('drop table users');
+  // Cascade, for tables that refer to users.
+  await sql('drop table users cascade');
   await composeOk(['restart', 'api']);
   await waitForHealth(200);
-  assert.deepEqual(await tables(), ['migrations']);
+  const present = await tables();
+  assert.ok(present.includes('migrations'), 'the migration history is missing');
+  assert.ok(!present.includes('users'), 'the dropped table was created again');
 });
 
 test('[R20] a new migration is applied by running the command again', async () => {

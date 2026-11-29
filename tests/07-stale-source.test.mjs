@@ -1,6 +1,7 @@
 // After the one command, the running API matches the source on disk, whatever an earlier
 // session copied into its container.
 // [F1] reverted files, [F2] added files, [F3] deleted files, [F4] renamed files.
+// [F7] other Compose commands put no old files back, [F8] data survives the recreated containers.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,7 +10,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
   ROOT, cleanEnv, cleanup, compose, composeArgs, composeOk, down, health, logs, path, preflight,
-  waitFor, waitForHealth,
+  inspect, sleep, sql, waitFor, waitForHealth,
 } from './helpers.mjs';
 
 after(cleanup);
@@ -19,7 +20,7 @@ after(cleanup);
 async function session(body, { kill = false } = {}) {
   await preflight();
   // Its own process group, because `docker` runs Compose as a child process.
-  const child = spawn('docker', composeArgs(['up', '--build', '--watch']), {
+  const child = spawn('docker', composeArgs(['up', '--build', '--watch', '--force-recreate']), {
     cwd: ROOT,
     env: cleanEnv(),
     detached: true,
@@ -202,5 +203,40 @@ test('[F4] a file renamed during watch and renamed back while stopped has its ol
       assert.ok(!(await inContainer(afterwards)), 'the new name is still there');
       await assertMatchesDisk();
     });
+  });
+});
+
+test('[F7] other Compose commands run during watch leave the edited code in the API', async () => {
+  await down();
+  const main = source('main.ts');
+  const original = readFileSync(main, 'utf8');
+  const marker = `other-command-marker-${Date.now()}`;
+  try {
+    await session(async () => {
+      writeFileSync(main, `${original}\nconsole.log('${marker}');\n`);
+      await waitFor('the edited code to run', async () => (await logs('api')).includes(marker), 120_000);
+      for (const args of [['up', 'migrate'], ['up', '-d']]) {
+        await composeOk(args, { timeout: 120_000 });
+        // Anything that puts old files back needs a moment to do it.
+        await sleep(5000);
+        await waitForHealth(200, 60_000);
+        await assertMatchesDisk();
+      }
+    });
+  } finally {
+    writeFileSync(main, original);
+  }
+});
+
+test('[F8] data survives a restart that recreates the database container', async () => {
+  await down();
+  let first;
+  await session(async () => {
+    await sql("create table zz_data_probe (value text); insert into zz_data_probe values ('keep-me')");
+    first = (await inspect('db')).Id;
+  });
+  await session(async () => {
+    assert.notEqual((await inspect('db')).Id, first, 'the database container was not recreated');
+    assert.deepEqual(await sql('select value from zz_data_probe'), ['keep-me']);
   });
 });

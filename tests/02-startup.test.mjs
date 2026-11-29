@@ -17,7 +17,7 @@ after(cleanup);
 // Runs the documented command in the foreground, like a developer, then stops it.
 async function withOneCommand(body) {
   await preflight();
-  const child = spawn('docker', composeArgs(['up', '--build', '--watch']), {
+  const child = spawn('docker', composeArgs(['up', '--build', '--watch', '--force-recreate']), {
     cwd: ROOT,
     env: cleanEnv(),
   });
