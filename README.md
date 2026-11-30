@@ -4,6 +4,8 @@ A service that watches parts of public web pages and tells you when they change.
 
 ## Run it
 
+You need Docker Compose 5.8.1 or newer; check with `docker compose version`. The project is tested with 5.8.1. With 2.38.2, tests on GitHub showed that a new migration may not be applied and the API may run code that differs from your disk. Versions in between haven't been tried.
+
 First [get a LocalStack token](#localstack-token). Then:
 
 ```sh
