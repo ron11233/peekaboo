@@ -203,3 +203,13 @@ Newest last.
 - **Design choice:** The tests loop has no QA, on the agent's advice: new tests are meant to fail before the code exists. A new developer agent writes the code. Each loop is limited to 2 rounds. The main session editing a test is a narrow exception to "the coordinator writes no code", chosen over letting the developer accept relayed approval.
 - **Known risk:** The freeze and the exception are instructions, not enforced. Some bad tests only show once the code runs or on another machine. Every tests and code ticket gets an extra developer and review step.
 - **Result:** Not yet observed.
+
+### 21. A model and effort level for each subagent
+
+- **Date:** 2026-11-30
+- **Files:** `.claude/agents/reviewer.md`, `.claude/agents/developer.md`, `.claude/agents/qa.md`, `.claude/agents/change-review.md`
+- **Problem:** All four subagents followed the session's model and effort, so every role got the same, whatever it needed.
+- **Change:** In a `grill-me` session the agent proposed settings with trade-offs, and I approved them: `reviewer` on Opus at high effort, `developer` and `qa` on Sonnet at high, `change-review` on Sonnet at low.
+- **Design choice:** The stronger model goes where a mistake is hardest to catch. All four change at once, although the agent suggested starting with two. Enrichment and the coordinator follow my session; I declined an extra step in `ron-flow` that would remind me to switch to Opus for planning. Entry 20 is on the branch of PR #50, so this one is numbered 21.
+- **Known risk:** The choices are judgement, not measurements, and changing all four with the new test rules makes causes hard to tell apart. The aliases `opus` and `sonnet` move to newer models over time. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would override the effort settings.
+- **Result:** Not yet observed.
