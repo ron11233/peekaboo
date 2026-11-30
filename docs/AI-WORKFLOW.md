@@ -152,7 +152,7 @@ Newest last.
 - **Change:** The agent suggested an outline based on that session, and I approved it before the file was created. The subagent explains why a change was needed, whether it answers the issue, shows a diagram and a file list, and says whether upstream or downstream effects are a problem.
 - **Design choice:** It runs no tests, because other agents already cover that, so its verdict rests on reading and says so. It has only `Bash` and `Read`. Report sections have length limits, because I repeatedly asked for a shorter downstream section. Entries 11 to 13 are on the branch of PR #41, so this one is numbered 14.
 - **Known risk:** `Bash` can still change files or run tests, so those rules are only instructions. Problems that show only when the code runs can be missed: in the original session, the startup query failure was found by running the code.
-- **Result:** Not yet observed.
+- **Result:** First used on #5 on 2026-11-30, in result mode. It reported no blocker, but said the branch was not safe to merge until the GitHub run passed. That first run then failed three tests. It could not confirm the token error message by reading, although `qa` had seen it by running.
 
 ### 15. Added the `ron-flow` skill
 
@@ -162,7 +162,7 @@ Newest last.
 - **Change:** The agent proposed the flow, and I approved it before the file was created. The skill takes an issue number and a spec, runs `enricher`, starts a `change-review` preview beside `developer`, then runs `qa` and `reviewer`, ends with a second `change-review` report, and asks me before pushing and opening a pull request. It never merges.
 - **Design choice:** I limited the loop to 2 rounds to start with, instead of the 5 I first asked for. The same developer agent continues between rounds, while `qa` and `reviewer` start fresh. The main session passes findings on unchanged and fixes nothing itself. Only I can start the skill.
 - **Known risk:** The order and the round limit are instructions, not enforced. Runs are long: single agent runs have taken from 21 minutes to 1 hour 45 minutes. Stopping the developer after reading the preview throws away its work.
-- **Result:** First used on 2026-11-29 on #5. The pre-checks passed and enrichment ran. It stopped before development because installing Node 24 and adding the LocalStack token needed a restart. The preview, development, QA and review steps have not run yet.
+- **Result:** First used on 2026-11-29 on #5. The pre-checks passed and enrichment ran. It stopped before development because installing Node 24 and adding the LocalStack token needed a restart. The next run, on 2026-11-29 and 30, went through every step. Round 1: `qa` passed and `reviewer` asked to delete tests. Round 2: the developer reported blocked, because it may not change committed tests; the main session made the change with my approval, then `qa` passed and `reviewer` approved. It opened PR #45 after my yes. The GitHub run failed three tests, which the main session fixed outside the loop, and it merged when I asked it to.
 
 ### 16. Let the agent call `enricher`
 
@@ -182,7 +182,7 @@ Newest last.
 - **Change:** Added a preview mode that reports the expected change from the ticket and the existing code. The existing report gained a section on differences from the preview.
 - **Design choice:** Two reports from the same agent in a similar format, so they are easy to compare, over a preview written by the main session or a final report only. The preview runs beside the developer and doesn't block it.
 - **Known risk:** The preview is a guess and may mislead. It adds an agent run to every ticket.
-- **Result:** Not yet observed.
+- **Result:** First used on #5. The preview ran beside the developer, and the result report listed three differences from it. The preview named Compose version differences as a way the first GitHub run could fail, and that run failed until the Compose version was pinned.
 
 ### 18. `ron-flow` stops after enrichment
 
@@ -192,4 +192,14 @@ Newest last.
 - **Change:** After enrichment the skill now always stops and tells me to type `/clear` and run it again. A run on a `ready-for-agent` ticket starts at the preview and development.
 - **Design choice:** A manual `/clear` over asking each time, or handing the rest to a fresh coordinator agent, which would be harder to follow. The agent found no way to clear the session itself.
 - **Known risk:** The stop is an instruction, not enforced, and each new ticket needs two commands.
+- **Result:** On 2026-11-29 a run on #5, already `ready-for-agent`, started at the preview and development.
+
+### 19. Tests are reviewed and frozen before the code
+
+- **Date:** 2026-11-30
+- **Files:** `.claude/skills/ron-flow/SKILL.md`, `.claude/skills/enricher/SKILL.md`, `.claude/agents/developer.md`, `.claude/agents/reviewer.md`, `.claude/agents/qa.md`
+- **Problem:** On #5, nobody reviewed the tests before they were frozen. The code review then asked to delete some of them, and the developer could not do it even after I approved: its rules forbid changing committed tests, and it did not accept approval passed on by the main session.
+- **Change:** I proposed separate loops for tests and code, and the agent drafted it. `enricher` records a ticket type. For tests and code, `developer` writes the tests, `reviewer` checks them in a new test review mode and its approval freezes them, then a code loop runs. Tests-only tickets end with one QA run, and code-only tickets skip the tests loop. If a frozen test must change, the main session makes the exact change I approve.
+- **Design choice:** The tests loop has no QA, on the agent's advice: new tests are meant to fail before the code exists. A new developer agent writes the code. Each loop is limited to 2 rounds. The main session editing a test is a narrow exception to "the coordinator writes no code", chosen over letting the developer accept relayed approval.
+- **Known risk:** The freeze and the exception are instructions, not enforced. Some bad tests only show once the code runs or on another machine. Every tests and code ticket gets an extra developer and review step.
 - **Result:** Not yet observed.

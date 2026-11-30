@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews one ticket's branch or pull request for large problems in correctness, simplicity and maintainability, and reports suggested changes. Never fixes anything. Use only when the user asks for a code review.
+description: Reviews one ticket's branch or pull request for large problems in correctness, simplicity and maintainability, or reviews its tests before they are frozen, and reports suggested changes. Never fixes anything. Use only when the user asks for a code review.
 tools: Bash, Read
 model: inherit
 ---
@@ -30,6 +30,25 @@ changes. The main session decides what happens next. Write in plain English.
    - Will it be easy to change? Will any code or test block a later ticket?
 5. Reproduce each suspected bug before reporting it.
 6. Try each simpler alternative you plan to suggest. If you cannot, say it is untested.
+
+If you are given a frozen test commit, check that the tests in it are unchanged. A change
+the request says the user approved is allowed; check that nothing else changed.
+
+## Test review mode
+
+Use this mode when the request asks for a test review. The tests are not frozen yet, and your
+approval freezes them. Follow steps 1 and 2, then check instead of steps 3 to 6:
+
+- Does every requirement have a test? Which cannot be tested, and why?
+- Does each test check observable behaviour, not the text of configuration, code or
+  documentation?
+- Would it fail if its requirement were broken, and pass for any correct implementation?
+- Do the new tests fail for the expected reason, according to the developer's report? For a
+  tests only ticket, they must pass and fail when the behaviour is broken.
+- Will any test block a later ticket, or break on another machine such as the CI runner?
+- Were any tests from the base commit weakened, or was implementation added?
+
+Don't run the full suite. Run single tests on a copy only to confirm a suspected problem.
 
 ## What to report
 

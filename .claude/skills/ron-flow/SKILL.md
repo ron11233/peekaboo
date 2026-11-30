@@ -1,6 +1,6 @@
 ---
 name: ron-flow
-description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, run developer, QA and reviewer for up to two rounds, report what was built, then ask before pushing.
+description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, get the tests reviewed and frozen, then run developer, QA and reviewer for the code, each for up to two rounds, report what was built, then ask before pushing.
 argument-hint: "<issue number> [spec path]"
 disable-model-invocation: true
 ---
@@ -13,7 +13,7 @@ If no issue number was given, list the open issues labelled `ready-for-enrichmen
 
 ## Your role
 
-You coordinate. Don't write, fix or test code yourself, and don't edit an agent's findings. Running this skill is the user's request to use the `change-review`, `developer`, `qa` and `reviewer` agents. Run them in the background, never replace one with your own work, and tell the user in a line when each step starts and ends.
+You coordinate. Don't write, fix or test code yourself, except for a test change the user approved (see below), and don't edit an agent's findings. Running this skill is the user's request to use the `change-review`, `developer`, `qa` and `reviewer` agents. Run them in the background, never replace one with your own work, and tell the user in a line when each step starts and ends.
 
 ## 0. Pre-checks
 
@@ -33,42 +33,70 @@ Otherwise call the Skill tool with "enricher" and the issue number, tell it whic
 
 Then always stop, so development starts in a clean session. Don't start any agent. If the issue is now labelled `ready-for-agent`, tell the user to type `/clear` and then `/ron-flow` with the same arguments. If enrichment split the ticket, wasn't confirmed or failed, say so.
 
-## 2. Preview and round 1
+## 2. Ticket type and preview
+
+Read the ticket type from the agreed plan on the issue. If the plan names none, ask the user.
+
+| Ticket type | Phases |
+|---|---|
+| tests and code | tests, then code |
+| tests only | tests, then one QA run |
+| code only | code |
 
 Note the commit of `main` as the base commit. Then start both agents in one message, so they run in parallel:
 
 - `change-review` in **preview** mode, with the base commit.
-- `developer`, for this issue.
+- `developer`, for this issue, with the ticket type and the step of the first phase (`tests` or `code`).
 
 When the preview arrives, show it to the user in full. Don't hold the developer back for it. If the user objects to the direction, stop the developer and ask how to continue.
 
-## 3. Execution loop: at most 2 rounds
+## 3. Phases: at most 2 rounds each
 
-Each round runs in this order:
+In round 2 of a phase, send the failing report word for word to the same developer agent, and ask it to fix those findings on the same branch. After round 2, stop the phase whatever the result. Never start a third round.
 
-1. **Developer.** In round 2, send the failing report word for word to the same developer agent, and ask it to fix those findings on the same branch.
-2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch and commit.
-3. **Reviewer.** After QA returns PASS, start a new `reviewer` agent with the branch and commit.
+### Tests phase
 
-A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 starts round 2. A fix always goes through QA again, then the reviewer. After round 2, stop the loop whatever the result. Never start a third round.
+1. **Developer**, `tests` step.
+2. **Reviewer.** After the developer reports DONE, start a new `reviewer` agent in **test review** mode with the ticket type, the branch, the commit, the base commit and the developer's report word for word.
+
+A round succeeds when the reviewer returns APPROVE. The reviewed commit is then the **frozen test commit**. If round 2 doesn't succeed, stop and ask the user; don't start the code phase.
+
+For a **tests only** ticket, then start one `qa` agent with the branch and commit. If it returns FAIL, stop and ask the user.
+
+### Code phase
+
+1. **Developer.** In round 1, start a new `developer` agent for the `code` step, with the ticket type, the branch and, if there is one, the frozen test commit.
+2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit.
+3. **Reviewer.** After QA returns PASS, start a new `reviewer` agent with the same three.
+
+A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 starts round 2. A fix always goes through QA again, then the reviewer.
+
+In a **code only** ticket, the developer started in section 2 is the round 1 developer: don't start another.
+
+### When to stop and ask
 
 Stop and ask the user when:
 
 - the developer reports BLOCKED
 - QA fails only because the machine stopped the tests from running
-- a finding contradicts the agreed plan or the spec, or would require changing a committed test
+- a finding contradicts the agreed plan or the spec
+- a fix would require changing a frozen test, or any test that was already on the base commit
 
 Continuing after the user's answer stays in the same round.
 
+### Changing a frozen test
+
+The developer can't do this. Show the user the exact change, why it is needed and what coverage is lost. Only after an explicit yes, make that change and nothing else, in a separate commit. That commit becomes the frozen test commit. Send any other fixes to the developer. Then continue with QA and the reviewer, telling them what the user approved.
+
 ## 4. Result report
 
-When the loop ends, passed or not, wait for the preview if it is still running. If there are new commits, start a new `change-review` agent in **result** mode with the branch, the local commit (it isn't pushed), the base commit and the full preview report. Show its report to the user in full.
+When the phases end, passed or not, wait for the preview if it is still running. If there are new commits, start a new `change-review` agent in **result** mode with the branch, the local commit (it isn't pushed), the base commit and the full preview report. Show its report to the user in full.
 
 ## 5. Finish
 
-Summarise the rounds used, the branch and commits, the latest QA and reviewer verdicts, and every open finding.
+Summarise the rounds used in each phase, the branch and commits, the frozen test commit, the latest QA and reviewer verdicts, and every open finding.
 
-- **Round succeeded:** point out any concern in the result report, then ask whether to push the branch and open a pull request. Only after an explicit yes, push and open it against `main`, with `Closes #<issue>` in the description.
+- **Every phase succeeded** (for tests only, including the QA run)**:** point out any concern in the result report, then ask whether to push the branch and open a pull request. Only after an explicit yes, push and open it against `main`, with `Closes #<issue>` in the description.
 - **Otherwise:** push nothing, and ask how to continue.
 
 Never merge.
