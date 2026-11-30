@@ -114,7 +114,7 @@ Stop the service first and move any `.env` file aside. The tests use ports 3000,
 
 ## CI
 
-GitHub Actions runs the type check, the build and all tests on every push ([workflow](.github/workflows/tests.yml)). A newer push to the same branch cancels the run in progress. A run is limited to 30 minutes.
+GitHub Actions runs the type check, the build and all tests on a pull request, when it is opened and on each push to it ([workflow](.github/workflows/tests.yml)). A pull request that changes only Markdown files, `docs/` or `.claude/` is skipped. Nothing runs after a merge; to test a branch such as `main`, start the workflow by hand with `gh workflow run tests.yml --ref main`. A newer run for the same pull request or branch cancels the one in progress. A run is limited to 30 minutes.
 
 The workflow reads a LocalStack CI token from the repository secret `LOCALSTACK_AUTH_TOKEN`.
 
