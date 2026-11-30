@@ -178,7 +178,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 ### Operations
 - Containers on ECS Fargate, PostgreSQL on RDS, Terraform with state in S3. The environment is temporary.
 - Workers scale on queue backlog.
-- GitHub Actions runs tests on every push. Deployment is manual.
+- GitHub Actions runs tests on pull requests that change more than text, and on request. Deployment is manual.
 - CloudWatch alarms, with proposed thresholds: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes.
 
 ## Testing Decisions
