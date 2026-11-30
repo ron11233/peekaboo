@@ -1,7 +1,12 @@
 // Shared helpers for the ticket #6 tests.
 import assert from 'node:assert/strict';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { composeOk, down, inspect, sql, waitForHealth, withSettings } from './helpers.mjs';
+import { createHash, createHmac, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  compose, composeOk, down, inspect, path, runOk, sql, waitFor, waitForHealth, withSettings,
+} from './helpers.mjs';
 
 // Settings from the developer's shell must not change what the tests see.
 for (const name of ['AUTH_TOKEN_SECRET', 'GOOGLE_CLIENT_ID', 'TEST_MODE', 'NODE_ENV']) {
@@ -153,5 +158,67 @@ export function assertNotLogged(output, secrets) {
     for (const written of [value, JSON.stringify(value).slice(1, -1)]) {
       assert.ok(!output.includes(written), `the logs show the ${name}`);
     }
+  }
+}
+
+export const rsaKey = () => generateKeyPairSync('rsa', { modulusLength: 2048 });
+
+// A token in the form of a Google identity token.
+export function rs256Token(claims, privateKey, kid) {
+  const data = `${encode({ alg: 'RS256', typ: 'JWT', kid })}.${encode(claims)}`;
+  return `${data}.${sign('sha256', Buffer.from(data), privateKey).toString('base64url')}`;
+}
+
+// Answers every request with Google's public keys.
+const KEY_SERVER = `import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+const file = (name) => readFileSync(new URL(name, import.meta.url));
+createServer({ key: file('tls-key.pem'), cert: file('tls-cert.pem') }, (request, response) => {
+  response.writeHead(200, { 'content-type': 'application/json' });
+  response.end(file('keys.json'));
+}).listen(443, '127.0.0.1');
+`;
+
+// Runs `body` while the real Google check of the API gets its keys from a stand-in for
+// Google's key server, inside the API container. `body` receives a function that signs
+// tokens as Google would. Needs `openssl` on this machine, and no internet.
+export async function withFakeGoogleKeys(settings, body) {
+  const directory = mkdtempSync(join(tmpdir(), 'peekaboo-'));
+  try {
+    const files = join(directory, 'google');
+    mkdirSync(files);
+    const config = join(directory, 'openssl.cnf');
+    writeFileSync(config, '[req]\ndistinguished_name = name\nx509_extensions = extensions\nprompt = no\n' +
+      '[name]\nCN = www.googleapis.com\n' +
+      '[extensions]\nsubjectAltName = DNS:www.googleapis.com\nbasicConstraints = critical,CA:TRUE\n');
+    await runOk('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-config', config,
+      '-keyout', join(files, 'tls-key.pem'), '-out', join(files, 'tls-cert.pem'),
+    ]);
+    const { privateKey, publicKey } = rsaKey();
+    const kid = randomUUID().replaceAll('-', '');
+    writeFileSync(join(files, 'keys.json'),
+      JSON.stringify({ [kid]: publicKey.export({ type: 'spki', format: 'pem' }) }));
+    writeFileSync(join(files, 'server.mjs'), KEY_SERVER);
+    const override = join(directory, 'override.yaml');
+    const environment = { ...settings, NODE_EXTRA_CA_CERTS: '/tmp/google/tls-cert.pem' };
+    writeFileSync(override, `services:\n  api:\n    extra_hosts:\n      - "www.googleapis.com:127.0.0.1"\n` +
+      `    environment:\n${Object.entries(environment)
+        .map(([name, value]) => `      ${name}: ${JSON.stringify(value)}\n`).join('')}`);
+
+    const options = { files: [path('compose.yaml'), override] };
+    await composeOk(['up', '-d', '--no-deps', '--force-recreate', 'api'], options);
+    await composeOk(['cp', files, 'api:/tmp/google']);
+    // Node reads the extra certificate only when it starts.
+    await composeOk(['restart', 'api']);
+    await waitForHealth(200);
+    await composeOk(['exec', '-d', 'api', 'node', '/tmp/google/server.mjs']);
+    const ask = "fetch('https://www.googleapis.com/oauth2/v1/certs', { signal: AbortSignal.timeout(5000) })" +
+      '.then((response) => response.text()).then(console.log)';
+    await waitFor('the stand-in for Google to answer', async () =>
+      (await compose(['exec', '-T', 'api', 'node', '-e', ask])).stdout.includes(kid), 30_000);
+    await body((claims, key = privateKey) => rs256Token(claims, key, kid));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 }

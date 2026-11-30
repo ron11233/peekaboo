@@ -1,14 +1,15 @@
 // The settings of sign-in, test mode and the real Google check (ticket #6).
-// The tests of the real Google check need internet access, to reach Google.
+// Some tests of the real Google check need internet access, to reach Google.
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
   SECRET, TEST_MODE, account, allLogs, apiSetting, assertNotLogged, assertStatus, decodeJwt,
-  encodePart, getMe, hmac, idToken, postGoogle, signIn, signJwt, startStack, userCount,
+  getMe, hmac, idToken, postGoogle, rs256Token, rsaKey, signIn, signJwt, startStack, userCount,
+  usersOf, withFakeGoogleKeys,
 } from './auth-helpers.mjs';
 import {
   cleanup, composeOk, down, health, inspect, logs, path, sleep, sql, waitFor, waitForHealth, withSettings,
@@ -154,19 +155,21 @@ async function withDefaults(body) {
   await body();
 }
 
-// Looks like a Google identity token for this service, but Google did not sign it.
-function forgedGoogleToken(clientId) {
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+// The claims of a good Google identity token for this client ID.
+function googleClaims(clientId, changes = {}) {
   const now = Math.floor(Date.now() / 1000);
-  const data = [
-    { alg: 'RS256', typ: 'JWT', kid: randomUUID().replaceAll('-', '') },
-    {
-      iss: 'https://accounts.google.com', aud: clientId, sub: randomUUID(),
-      email: `${randomUUID()}@example.com`, email_verified: true, iat: now, exp: now + 3600,
-    },
-  ].map(encodePart).join('.');
-  return `${data}.${sign('sha256', Buffer.from(data), privateKey).toString('base64url')}`;
+  return {
+    iss: 'https://accounts.google.com', aud: clientId, sub: randomUUID(),
+    email: `${randomUUID()}@example.com`, email_verified: true, iat: now, exp: now + 3600,
+    // Only in this token: finding it in a log means that the log shows the token's content.
+    jti: randomUUID(),
+    ...changes,
+  };
 }
+
+// Looks like a Google identity token for this service, but Google did not sign it.
+const forgedGoogleToken = (clientId) =>
+  rs256Token(googleClaims(clientId), rsaKey().privateKey, randomUUID().replaceAll('-', ''));
 
 test('[R28][R22][R20] by default the stack starts with test mode off: a fake token gets 401, the test route 404', async () => {
   await withDefaults(async () => {
@@ -227,4 +230,61 @@ test('[R21][R7][R29] the real check answers 503 when Google cannot be reached', 
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('[R21][R2][R5][R6][R29] the real check accepts only a good token that Google signed for our client ID', async () => {
+  await started();
+  const clientId = `${randomUUID()}.apps.googleusercontent.com`;
+  const settings = { GOOGLE_CLIENT_ID: clientId, AUTH_TOKEN_SECRET: SECRET };
+  await withFakeGoogleKeys(settings, async (signAsGoogle) => {
+    const sent = {};
+    const send = async (name, claims, key) => {
+      const token = signAsGoogle(claims, key);
+      const [, payload, signature] = token.split('.');
+      Object.assign(sent, {
+        [name]: token,
+        [`payload of the ${name}`]: payload,
+        [`signature of the ${name}`]: signature,
+        [`content of the ${name}`]: claims.jti,
+      });
+      return { token, response: await postGoogle(token) };
+    };
+
+    // Google writes its issuer in both of these ways.
+    for (const iss of ['https://accounts.google.com', 'accounts.google.com']) {
+      const claims = googleClaims(clientId, { iss });
+      const { response } = await send(`good token from ${iss}`, claims);
+      assertStatus(response, 200, `a good token from ${iss}`);
+      const users = await usersOf(claims);
+      assert.equal(users.length, 1, 'the User was not created');
+      assert.equal(users[0][1], claims.email);
+      assert.equal(decodeJwt(response.body.accessToken).payload.sub, users[0][0]);
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const users = await userCount();
+    const rows = await sql('select count(*) from refresh_tokens');
+    const refused = {
+      'token for another client ID': { aud: 'another-app.apps.googleusercontent.com' },
+      'token from another issuer': { iss: 'https://accounts.example.com' },
+      'expired token': { iat: now - 7200, exp: now - 3600 },
+      'token with an unverified email': { email_verified: false },
+      'token without email_verified': { email_verified: undefined },
+      'token without an email': { email: undefined },
+    };
+    const attempts = Object.entries(refused).map(([name, changes]) => [name, googleClaims(clientId, changes)]);
+    // Names Google's key, but another key signed it.
+    attempts.push(['token signed with another key', googleClaims(clientId), rsaKey().privateKey]);
+    for (const [name, claims, key] of attempts) {
+      const { token, response } = await send(name, claims, key);
+      assertStatus(response, 401, `a ${name}`);
+      assert.ok(!response.text.includes(token) && !response.text.includes(claims.jti),
+        `the answer to a ${name} shows the token`);
+      assert.deepEqual(await usersOf(claims), [], `a ${name} created a User`);
+    }
+    assert.equal(await userCount(), users);
+    assert.deepEqual(await sql('select count(*) from refresh_tokens'), rows);
+
+    assertNotLogged(await allLogs(), { ...sent, 'token secret': SECRET });
+  });
 });
