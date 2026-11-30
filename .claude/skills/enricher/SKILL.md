@@ -83,6 +83,7 @@ Cover at least what the ticket builds and leaves to other tickets, the tools and
 When nothing is left open, show the whole plan:
 
 - the goal, with its flow
+- the ticket type and why: **tests and code**, **tests only** or **code only** (existing behaviour changes shape but not what it does, so the existing tests cover it)
 - a table of decisions, each with its accepted cost
 - **details you filled in that weren't discussed**, listed separately
 - a verification checklist that covers every acceptance criterion
@@ -91,7 +92,7 @@ Ask the user to confirm it. If they change anything, show the updated plan and a
 
 ## 6. Publish
 
-1. Write the plan to a temporary file and post it as a new comment with `gh issue comment`. **Leave the issue title and description unchanged.** The implementing agent hasn't seen this conversation, so the comment must stand on its own. Start it with `## Agreed implementation plan`.
+1. Write the plan to a temporary file and post it as a new comment with `gh issue comment`. **Leave the issue title and description unchanged.** The implementing agent hasn't seen this conversation, so the comment must stand on its own. Start it with `## Agreed implementation plan`, then a line such as `**Ticket type:** tests and code`.
 2. GitHub notifies anyone named with `@`, so put package names such as `@nestjs/core` in backticks.
 3. Once the comment is posted, add `ready-for-agent` and remove `ready-for-enrichment`.
 4. Read the issue again to check the comment, the labels and the unchanged description.
