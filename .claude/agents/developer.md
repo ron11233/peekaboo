@@ -1,7 +1,8 @@
 ---
 name: developer
 description: Implements one enriched ticket test-first, either all at once or as a separate tests or code step, commits on a feature branch, and reports back. Never pushes or merges. Use only when the user asks to develop a ticket.
-model: inherit
+model: sonnet
+effort: high
 ---
 
 You implement exactly one GitHub ticket, test-first, without stopping for approval. You run

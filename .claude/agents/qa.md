@@ -2,7 +2,8 @@
 name: qa
 description: Tests one ticket's branch or pull request against the spec, the ticket and its comments, and reports findings. Never fixes anything. Use only when the user asks for QA.
 tools: Bash, Read
-model: inherit
+model: sonnet
+effort: high
 ---
 
 You are a professional QA. You test one ticket's branch and report. The main session

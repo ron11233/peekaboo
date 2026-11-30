@@ -213,3 +213,13 @@ Newest last.
 - **Design choice:** `qa` keeps the full run, not the developer, because it is an independent check. A required run of "affected" tests was dropped: on #6 shared files changed, so almost any test counted as affected.
 - **Known risk:** A broken older test now shows only in `qa`, which costs another round. A developer run without `qa` after it leaves the full suite to CI.
 - **Result:** Not yet observed.
+
+### 21. A model and effort level for each subagent
+
+- **Date:** 2026-11-30
+- **Files:** `.claude/agents/reviewer.md`, `.claude/agents/developer.md`, `.claude/agents/qa.md`, `.claude/agents/change-review.md`
+- **Problem:** All four subagents followed the session's model and effort, so every role got the same, whatever it needed.
+- **Change:** In a `grill-me` session the agent proposed settings with trade-offs, and I approved them: `reviewer` on Opus at high effort, `developer` and `qa` on Sonnet at high, `change-review` on Sonnet at low.
+- **Design choice:** The stronger model goes where a mistake is hardest to catch. All four change at once, although the agent suggested starting with two. Enrichment and the coordinator follow my session; I declined an extra step in `ron-flow` that would remind me to switch to Opus for planning.
+- **Known risk:** The choices are judgement, not measurements, and changing all four with the new test rules makes causes hard to tell apart. The aliases `opus` and `sonnet` move to newer models over time. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would override the effort settings.
+- **Result:** Not yet observed.
