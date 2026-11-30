@@ -30,6 +30,19 @@ services:
       timeout: 3s
       retries: 30
 
+  # The local queue (SQS). Without a valid LOCALSTACK_AUTH_TOKEN from your shell it exits
+  # with the reason, and the API does not start.
+  localstack:
+    image: localstack/localstack:2026.11.1
+    environment:
+      SERVICES: sqs
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+    ports:
+      - '127.0.0.1:4566:4566'
+    # In memory, so that nothing is kept and no unnamed volumes pile up.
+    tmpfs:
+      - /var/lib/localstack
+
   # Applies new migrations, then exits.
   migrate:
     build: ./server
@@ -48,6 +61,9 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      # The health check is built into the image.
+      localstack:
+        condition: service_healthy
     develop:
       watch:
         - action: sync
