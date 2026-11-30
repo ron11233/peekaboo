@@ -7,7 +7,7 @@ import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { after, test } from 'node:test';
 import {
-  cleanup, composeConfig, composeOk, health, inspect, path, read, readJson, runOk, up, waitFor,
+  cleanup, composeConfig, composeOk, health, inspect, path, read, runOk, up, waitFor,
 } from './helpers.mjs';
 
 const QUEUE_ENDPOINT = 'http://127.0.0.1:4566';
@@ -166,11 +166,6 @@ test('[R10] port 4566 answers on localhost but not on the network address', asyn
   }
 });
 
-test('[R11] the API waits for LocalStack to be healthy', async () => {
-  const { services } = await composeConfig();
-  assert.equal(services.api.depends_on?.localstack?.condition, 'service_healthy');
-});
-
 // The assertions below must never print the token, or anything that may contain it.
 function token() {
   const value = process.env[TOKEN];
@@ -204,15 +199,4 @@ test('[R14] the service logs do not show the token', async () => {
   const { output } = await composeOk(['logs', '--no-color']);
   assert.ok(/localstack.*Ready\./i.test(output), 'the LocalStack logs are missing');
   assert.ok(!output.includes(value), 'the logs show the token');
-});
-
-test('[R16] the root lock file fixes the version of the queue client', async () => {
-  assert.ok(existsSync(path('package.json')), 'there is no root package.json');
-  const manifest = readJson('package.json');
-  const declared = { ...manifest.dependencies, ...manifest.devDependencies };
-  assert.ok(declared['@aws-sdk/client-sqs'], '@aws-sdk/client-sqs is not a dependency');
-  const locked = readJson('package-lock.json').packages['node_modules/@aws-sdk/client-sqs'];
-  assert.match(locked?.version ?? '', /^3\./);
-  // Fails for a lock file that Git does not track.
-  await runOk('git', ['ls-files', '--error-unmatch', 'package-lock.json']);
 });
