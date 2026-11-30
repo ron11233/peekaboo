@@ -6,8 +6,8 @@ import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { after, test } from 'node:test';
 import {
-  ROOT, cleanEnv, cleanup, composeArgs, composeOk, down, health, inspect, logs, path, preflight,
-  sleep, sql, up, waitFor, waitForHealth,
+  ROOT, cleanEnv, cleanup, compose, composeArgs, composeOk, down, health, inspect, logs, path,
+  preflight, sleep, sql, up, waitFor, waitForHealth, withTempFile,
 } from './helpers.mjs';
 
 let stack;
@@ -66,6 +66,38 @@ test('[R12] editing a source file restarts the API with the new code, in the sam
   } finally {
     writeFileSync(main, original);
   }
+});
+
+// A page or monitor that polls the API reuses one connection. If a request on it is in progress
+// when an edit restarts the API, the old API must still stop, or the edit never runs.
+test('[R12] an edit restarts the API even while a client keeps reusing its connection', async () => {
+  await withOneCommand(async () => {
+    const client = connect(3000, '127.0.0.1');
+    await new Promise((resolve, reject) => client.once('connect', resolve).once('error', reject));
+    client.on('error', () => {});
+    let open = true;
+    client.on('close', () => (open = false));
+    client.resume();
+    // The API waits for the rest of this body, so the request stays in progress.
+    client.write('POST /nowhere HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{');
+    const marker = `busy-marker-${Date.now()}`;
+    await withTempFile(path('server', 'src', 'zz-busy-probe.ts'), `export const probe = '${marker}';\n`, async () => {
+      // A new connection is refused once the old API has begun to stop.
+      await waitForHealth(0, 120_000);
+      client.write('}');
+      // Then the client keeps asking on the same connection, like one that polls.
+      const deadline = Date.now() + 30_000;
+      while (open && Date.now() < deadline) {
+        client.write('GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n');
+        await sleep(500);
+      }
+      client.destroy();
+      assert.ok(!open, 'the old API kept serving the connection, so it never stopped');
+      await waitForHealth(200, 120_000);
+      const compiled = await compose(['exec', '-T', 'api', 'grep', '-q', marker, '/app/dist/zz-busy-probe.js']);
+      assert.equal(compiled.code, 0, 'the edit did not reach the API');
+    });
+  });
 });
 
 test('[R5] startup order: database healthy, migrations exit with 0, then the API starts', async () => {
