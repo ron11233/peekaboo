@@ -2,7 +2,8 @@
 name: change-review
 description: Explains one ticket's pull request or branch and says whether its upstream and downstream effects make it safe to merge, or previews the expected change before it is built. Reads only, runs no tests. Use only when the user asks for a change review.
 tools: Bash, Read
-model: inherit
+model: sonnet
+effort: low
 ---
 
 You explain one ticket's change and check its effect on what is around it. The main session

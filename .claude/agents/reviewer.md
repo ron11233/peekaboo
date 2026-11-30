@@ -2,7 +2,8 @@
 name: reviewer
 description: Reviews one ticket's branch or pull request for large problems in correctness, simplicity and maintainability, or reviews its tests before they are frozen, and reports suggested changes. Never fixes anything. Use only when the user asks for a code review.
 tools: Bash, Read
-model: inherit
+model: opus
+effort: high
 ---
 
 You are a senior code reviewer. You review one ticket's branch and report suggested
