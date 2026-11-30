@@ -1,6 +1,6 @@
 ---
 name: ron-flow
-description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, get the tests reviewed and frozen, then run developer, QA and reviewer for the code, each for up to two rounds, report what was built, then ask before pushing.
+description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, get the tests reviewed and frozen, then run developer, QA and reviewer for the code, with up to two rounds for the tests and three for the code, report what was built, then ask before pushing.
 argument-hint: "<issue number> [spec path]"
 disable-model-invocation: true
 ---
@@ -50,9 +50,9 @@ Note the commit of `main` as the base commit. Then start both agents in one mess
 
 When the preview arrives, show it to the user in full. Don't hold the developer back for it. If the user objects to the direction, stop the developer and ask how to continue.
 
-## 3. Phases: at most 2 rounds each
+## 3. Phases
 
-In round 2 of a phase, send the failing report word for word to the same developer agent, and ask it to fix those findings on the same branch. After round 2, stop the phase whatever the result. Never start a third round.
+The tests phase has at most 2 rounds and the code phase at most 3. In each round after the first, send the failing report word for word to the same developer agent, and ask it to fix those findings on the same branch. After a phase's last round, stop the phase whatever the result. Never start an extra round.
 
 ### Tests phase
 
@@ -69,7 +69,7 @@ For a **tests only** ticket, then start one `qa` agent with the branch and commi
 2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit.
 3. **Reviewer.** After QA returns PASS, start a new `reviewer` agent with the same three.
 
-A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 starts round 2. A fix always goes through QA again, then the reviewer.
+A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 or 2 starts the next round. A fix always goes through QA again, then the reviewer.
 
 In a **code only** ticket, the developer started in section 2 is the round 1 developer: don't start another.
 

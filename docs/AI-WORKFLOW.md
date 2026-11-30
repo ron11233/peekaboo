@@ -202,4 +202,14 @@ Newest last.
 - **Change:** I proposed separate loops for tests and code, and the agent drafted it. `enricher` records a ticket type. For tests and code, `developer` writes the tests, `reviewer` checks them in a new test review mode and its approval freezes them, then a code loop runs. Tests-only tickets end with one QA run, and code-only tickets skip the tests loop. If a frozen test must change, the main session makes the exact change I approve.
 - **Design choice:** The tests loop has no QA, on the agent's advice: new tests are meant to fail before the code exists. A new developer agent writes the code. Each loop is limited to 2 rounds. The main session editing a test is a narrow exception to "the coordinator writes no code", chosen over letting the developer accept relayed approval.
 - **Known risk:** The freeze and the exception are instructions, not enforced. Some bad tests only show once the code runs or on another machine. Every tests and code ticket gets an extra developer and review step.
+- **Result:** First used on #6 on 2026-11-30. The test review found that no test would catch a Google check that ignored the audience. The developer added one in round 2 and the tests were frozen. The code developer changed no frozen test, but added one test file afterwards, which got no test review.
+
+### 20. Only `qa` runs the full suite, and the code gets three rounds
+
+- **Date:** 2026-11-30
+- **Files:** `.claude/agents/developer.md`, `.claude/agents/qa.md`, `.claude/skills/ron-flow/SKILL.md`
+- **Problem:** On #6 the test suite was the bottleneck. A full run took about 23 minutes, the developer ran it twice in each code round, and `qa` ran it again on the same commit minutes later.
+- **Change:** I questioned the double run, and the agent drafted the rules. `developer` runs the ticket's new tests, the type check and the build, plus any file a failing report names; older files only for a clear reason. `qa` stays the one full run on this machine and must wait for its result. The code phase gets up to 3 rounds; the tests phase stays at 2. The CI workflow was also split into three groups that run at the same time.
+- **Design choice:** `qa` keeps the full run, not the developer, because it is an independent check. A required run of "affected" tests was dropped: on #6 shared files changed, so almost any test counted as affected.
+- **Known risk:** A broken older test now shows only in `qa`, which costs another round. A developer run without `qa` after it leaves the full suite to CI.
 - **Result:** Not yet observed.

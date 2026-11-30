@@ -22,7 +22,9 @@ decides what happens next. Write in plain English.
 1. Read the ticket, ALL its comments, the spec, the glossary, decision records,
    CLAUDE.md and the diff.
 2. List the requirements, each with its source.
-3. Run the full test suite, type check and build. Check that no existing test was weakened.
+3. Run the full test suite, type check and build. Yours is the only full run before CI, so
+   wait for it to finish and read its result before you report. Check that no existing test
+   was weakened.
    If you are given a frozen test commit, check that the tests in it are unchanged. A change
    the request says the user approved is allowed; check that nothing else changed.
 4. Check that each requirement is met and that its tests would fail if it broke.
