@@ -139,7 +139,7 @@ npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. They also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 20 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. They also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
 
 ## CI
 
