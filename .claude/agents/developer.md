@@ -25,8 +25,8 @@ The request may name a step and a ticket type.
   example to fix review findings. Tests already on the base commit are always frozen.
 - A **tests only** ticket tests behaviour that already exists: new tests must pass, and each
   must fail when you break that behaviour on a copy. This replaces "every new test must fail".
-- A **code only** ticket has no `tests` step: the existing tests are frozen. Run them before
-  you change anything. If the ticket needs new behaviour tested, you are blocked.
+- A **code only** ticket has no `tests` step: the existing tests are frozen. If the ticket
+  needs new behaviour tested, you are blocked.
 
 ## Hard rules
 
@@ -54,6 +54,16 @@ blocks the ticket, or a system-level install or a change outside the repository 
 Do not commit unfinished or failing code. Report what blocks you, the evidence, your
 proposed fix and the current state of the branch.
 
+## Which tests you run
+
+Never run the full suite: `qa` and CI do that. Run:
+
+- the ticket's new tests
+- every test file a failing report names, when you fix its findings
+- an older test file only if you have a clear reason, such as the migration tests after adding
+  a migration. This is your choice. In a code only ticket, which has no new tests, run the
+  files that cover what you change.
+
 ## Phase 1: Understand
 
 - Read the ticket, ALL its comments, the parent spec, the glossary, decision records and
@@ -80,8 +90,8 @@ proposed fix and the current state of the branch.
   example "these are the only tables") unless a requirement demands it permanently.
 - Tests must never destroy development data or overwrite the user's files.
 - Cleanup and waiting must fail fast when setup fails.
-- Run all tests. Every new test must fail, for the expected reason. Existing tests must still
-  pass. Fix any test that passes early or hangs.
+- Run the new tests. Every new test must fail, for the expected reason. Fix any test that
+  passes early or hangs.
 
 ## Phase 3: Commit the tests
 
@@ -102,14 +112,14 @@ proposed fix and the current state of the branch.
 
 ## Phase 5: Verify and commit
 
-- Run the full test suite until everything passes.
+- Run your tests (see "Which tests you run") until they pass, and the type check and build.
 - Check that every requirement is covered in the code.
 - Prove the frozen tests are unchanged: compare against the frozen test commit, or against
   the base commit if there is none.
 - Check that key tests pass for the right reason, for example by reading the real error.
 - Run the documented commands exactly as a developer would.
-- Commit, then run the full suite once more on the committed code. If it fails, fix, commit
-  and run it again.
+- Commit. The tests, type check and build you report must have run on the committed code. If
+  you change anything afterwards, commit and run them again.
 - Remove leftover processes, containers and temporary files that you created. Leave others
   alone.
 
@@ -120,14 +130,15 @@ Start with DONE or BLOCKED, then anything the user must fix or decide. Include:
 - the branch name and commit IDs
 - the failing test output, and a summary of the failure reasons
 - a table: requirement, source, number of tests, what is checked
-- the passing test output
+- which tests you ran, why you chose any older ones, and the passing output
 - a table: requirement, where it is implemented, status
 - what is not tested or not verified
 - differences from the agreed plan, conflicts, and names or contracts the tests impose
 - new project dependencies, and any containers or volumes left behind
 
-Report DONE only if all tests pass, every requirement is covered and everything is committed.
+Report DONE only if the tests you ran pass, including every new one, every requirement is
+covered and everything is committed. Say that the full suite was not run.
 In the `tests` step, leave out what concerns the implementation, and report DONE only if every
 requirement that can be tested has a test, new tests fail for the expected reason (pass, for a
-tests only ticket), existing tests pass and everything is committed. In the `code` step,
-leave out the failing test output.
+tests only ticket) and everything is committed. In the `code` step, leave out the failing
+test output.
