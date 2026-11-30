@@ -65,6 +65,7 @@ test('[F6] an API restarted during an outage serves nothing for as long as it la
 test('[F5][F6] a source edit under watch during an outage does not stop the API recovering', async () => {
   await started();
   await preflight();
+  const migratedBefore = (await inspect('migrate')).State.StartedAt;
   const watch = spawn('docker', composeArgs(['up', '--build', '--watch']), {
     cwd: ROOT,
     env: cleanEnv(),
@@ -73,18 +74,30 @@ test('[F5][F6] a source edit under watch during an outage does not stop the API 
   watch.stdout.on('data', (chunk) => (output += chunk));
   watch.stderr.on('data', (chunk) => (output += chunk));
   const exited = new Promise((resolve) => watch.on('close', resolve));
+  const alive = () =>
+    assert.equal(watch.exitCode, null, `the command stopped early:\n${output.slice(-3000)}`);
   try {
     await waitFor('Compose watch to start', async () => {
-      assert.equal(watch.exitCode, null, `the command stopped early:\n${output.slice(-3000)}`);
+      alive();
       return /watch (enabled|started)/i.test(output) && (await health()).status === 200;
     }, 600_000);
+    // "Watch enabled" comes before Compose has run the migrations again. Stopping the database
+    // during them makes the whole command give up, and nothing is watched any more.
+    const migrated = await waitFor('the migrations to run again', async () => {
+      alive();
+      const { State } = await inspect('migrate');
+      return State.StartedAt !== migratedBefore && State.Status === 'exited' && State;
+    }, 120_000);
+    assert.equal(migrated.ExitCode, 0, `the migrations failed:\n${output.slice(-3000)}`);
     const before = await inspect('api');
     const marker = `outage-marker-${Date.now()}`;
     await composeOk(['stop', 'db']);
     // An imported module would need main.ts to change, so the probe only has to compile.
     await withTempFile(path('server', 'src', 'zz-outage-probe.ts'), `export const probe = '${marker}';\n`, async () => {
-      await waitFor('the API to see the edit', async () =>
-        (await compose(['exec', '-T', 'api', 'grep', '-q', marker, '/app/dist/zz-outage-probe.js'])).code === 0, 60_000);
+      await waitFor('the API to see the edit', async () => {
+        alive();
+        return (await compose(['exec', '-T', 'api', 'grep', '-q', marker, '/app/dist/zz-outage-probe.js'])).code === 0;
+      }, 60_000);
       await waitUntilNotServing();
       await assertNotServingFor(OUTAGE_MS);
       await composeOk(['start', 'db']);
