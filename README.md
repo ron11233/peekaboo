@@ -58,6 +58,22 @@ Without a valid token the start command stops, and the `localstack` log says `Li
 
 The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. No queues are created at startup, and queues and messages are lost when LocalStack restarts. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
 
+## Sign-in
+
+A visitor sends a Google identity token and gets the service's own tokens:
+
+| Request | Body | Answer (200) |
+|---|---|---|
+| `POST /auth/google` | `{ "idToken": "..." }` | `{ "accessToken": "...", "refreshToken": "..." }` |
+| `POST /auth/refresh` | `{ "refreshToken": "..." }` | `{ "accessToken": "..." }` |
+
+- The access token lasts 15 minutes and is sent as `Authorization: Bearer <token>`.
+- The refresh token lasts 30 days from sign-in. Using it doesn't move that date, and there is no sign-out yet.
+- A missing, empty or non-text field gets 400. A refused token gets 401, and 503 means that Google couldn't be reached to check it. The reason is only in the API's logs.
+- A route is open unless `@UseGuards(AccessTokenGuard)` is added to it.
+
+Google is checked for real, so signing in locally needs your own [Google client ID](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) in `GOOGLE_CLIENT_ID` and an identity token issued for it.
+
 ## Settings
 
 The defaults work without any setup. To change the database user, password or name, create a `.env` file next to `compose.yaml` (Git ignores it):
@@ -70,9 +86,22 @@ DATABASE_NAME=peekaboo
 
 PostgreSQL reads these only when it creates the database, so [wipe the data](#data) after changing them.
 
-The default password is a dummy for local use. Never reuse it in the cloud.
+The same file can set the API's sign-in settings:
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD` or `DATABASE_NAME` is missing or invalid.
+```sh
+AUTH_TOKEN_SECRET=at-least-32-random-characters-of-your-own
+GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
+```
+
+`AUTH_TOKEN_SECRET` signs the access tokens, so changing it makes the issued ones invalid. Restart with the whole start command after changing either.
+
+The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
+
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET` or `GOOGLE_CLIENT_ID` is missing or invalid. The migration step needs only the database settings.
+
+### Test mode
+
+`TEST_MODE=true` is for automated tests only: it replaces Google with a fake, so **anyone can sign in as anyone**, and adds the route `GET /test/me`. The API logs a warning when it is on. It accepts only `true` or unset, and refuses to start with test mode when `NODE_ENV` is `production`. Compose doesn't pass it to the API. A deployment must set `NODE_ENV=production` and never set `TEST_MODE`.
 
 ## Migrations
 
@@ -110,7 +139,7 @@ npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. A full run takes about 20 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. They also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 20 minutes.
 
 ## CI
 

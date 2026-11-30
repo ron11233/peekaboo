@@ -55,7 +55,12 @@ services:
   api:
     build: ./server
     init: true
-    environment: *database-settings
+    environment:
+      <<: *database-settings
+      # Local defaults, dummies that the optional .env file can override. Real sign-in with
+      # Google needs your own client ID. Never reuse the secret in the cloud.
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:-local-development-secret-never-use-in-the-cloud}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-local-dummy-client-id.apps.googleusercontent.com}
     ports:
       - '127.0.0.1:3000:3000'
     depends_on:

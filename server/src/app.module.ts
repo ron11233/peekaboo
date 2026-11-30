@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from './auth/auth.module.js';
 import { databaseOptions } from './database/database-options.js';
 import { HealthModule } from './health/health.module.js';
+import { InvalidJsonFilter } from './invalid-json.filter.js';
 
 @Module({
   imports: [
@@ -11,6 +14,8 @@ import { HealthModule } from './health/health.module.js';
       useFactory: () => ({ ...databaseOptions(), retryAttempts: Infinity }),
     }),
     HealthModule,
+    AuthModule.register(),
   ],
+  providers: [{ provide: APP_FILTER, useClass: InvalidJsonFilter }],
 })
 export class AppModule {}
