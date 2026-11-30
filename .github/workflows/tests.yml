@@ -19,6 +19,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # The runner's own Compose is much older than the one the tests are developed with.
+      - uses: docker/setup-compose-action@v2
+        with:
+          version: v5.8.1
+      - run: docker compose version
       - run: npm ci
       - run: npm ci
         working-directory: server
