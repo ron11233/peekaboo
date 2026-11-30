@@ -9,7 +9,7 @@ export interface AuthenticatedRequest {
 }
 
 // Add `@UseGuards(AccessTokenGuard)` to each protected route: a route without it is open.
-// It does not look the User up in the database.
+// Any module can use it, without importing AuthModule. It does not look the User up in the database.
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
   private readonly logger = new Logger(AccessTokenGuard.name);

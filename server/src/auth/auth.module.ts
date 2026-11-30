@@ -24,6 +24,7 @@ export class AuthModule {
     }
     return {
       module: AuthModule,
+      global: true,
       imports: [
         TypeOrmModule.forFeature([User, RefreshToken]),
         JwtModule.register({
@@ -40,7 +41,8 @@ export class AuthModule {
           useValue: testMode ? new FakeGoogleVerifier() : new RealGoogleVerifier(googleClientId),
         },
       ],
-      // Other modules need this to use AccessTokenGuard.
+      // With `global`, this lets any module use AccessTokenGuard without importing AuthModule.
+      // Only AppModule calls register().
       exports: [JwtModule],
     };
   }

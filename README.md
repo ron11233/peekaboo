@@ -70,7 +70,7 @@ A visitor sends a Google identity token and gets the service's own tokens:
 - The access token lasts 15 minutes and is sent as `Authorization: Bearer <token>`.
 - The refresh token lasts 30 days from sign-in. Using it doesn't move that date, and there is no sign-out yet.
 - A missing, empty or non-text field gets 400. A refused token gets 401, and 503 means that Google couldn't be reached to check it. The reason is only in the API's logs.
-- A route is open unless `@UseGuards(AccessTokenGuard)` is added to it.
+- A route is open unless `@UseGuards(AccessTokenGuard)` is added to it. Any module can use the guard without importing `AuthModule`; only `AppModule` calls `AuthModule.register()`.
 
 Google is checked for real, so signing in locally needs your own [Google client ID](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) in `GOOGLE_CLIENT_ID` and an identity token issued for it.
 
