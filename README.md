@@ -74,6 +74,19 @@ A visitor sends a Google identity token and gets the service's own tokens:
 
 Google is checked for real, so signing in locally needs your own [Google client ID](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid) in `GOOGLE_CLIENT_ID` and an identity token issued for it.
 
+## Watches
+
+A signed-in User creates a Watch and reads it back. Both routes need `Authorization: Bearer <access token>`.
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /watches` | `{ "pageAddress": "...", "selector": "...", "alternativeSelectors": ["...", ...] }` | 201 `{ "id": "<uuid>" }` |
+| `GET /watches/<id>` | none | 200 `{ "id": "<uuid>", "status": "pending", "observedValue": null }` |
+
+- A new Watch is Pending, and `observedValue` is `null` until it has been read.
+- `pageAddress` and `selector` must be non-empty text, and `alternativeSelectors` a list of non-empty text; the list may be empty. Otherwise 400, with a message that names the field. Extra fields are ignored. Only the shape is checked, not whether the address is allowed.
+- A missing or invalid access token gets 401. A User only sees their own Watches: another User's Watch, an unknown ID and an ID that is not a UUID all get the same 404.
+
 ## Settings
 
 The defaults work without any setup. To change the database user, password or name, create a `.env` file next to `compose.yaml` (Git ignores it):
