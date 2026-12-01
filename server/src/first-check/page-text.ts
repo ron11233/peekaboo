@@ -16,7 +16,8 @@ export function textOfElement(page: string, selector: string): TextResult {
   const $ = cheerio.load(page);
   let matches;
   try {
-    matches = $(selector);
+    // Not $(selector): cheerio would build new elements from a selector that looks like HTML.
+    matches = $.root().find(selector);
   } catch {
     return { ok: false, problem: 'the selector is invalid' };
   }
