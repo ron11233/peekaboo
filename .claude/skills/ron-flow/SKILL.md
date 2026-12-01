@@ -82,6 +82,8 @@ Stop and ask the user when:
 - a finding contradicts the agreed plan or the spec
 - a fix would require changing a frozen test, or any test that was already on the base commit
 
+Adding tests is always allowed and needs no approval: new test files, cases and helpers are not a change to a frozen test.
+
 Continuing after the user's answer stays in the same round.
 
 ### Changing a frozen test
