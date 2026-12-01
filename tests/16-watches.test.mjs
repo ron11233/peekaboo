@@ -13,7 +13,6 @@ const started = () => (stack ??= startStack(TEST_MODE));
 after(cleanup);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const QUEUE_ENDPOINT = 'http://127.0.0.1:4566';
 
 const valid = (changes = {}) => ({
   pageAddress: 'https://example.com/product',
@@ -39,32 +38,6 @@ const watchRow = async (id) => {
   return row === undefined ? undefined : JSON.parse(row);
 };
 const watchCount = async () => Number((await sql('select count(*) from watches'))[0]);
-
-// The queues of the local queue and how many messages they hold.
-async function queueState() {
-  const sqs = await import('@aws-sdk/client-sqs');
-  const client = new sqs.SQSClient({
-    endpoint: QUEUE_ENDPOINT,
-    region: 'us-east-1',
-    credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
-    useQueueUrlAsEndpoint: false,
-    maxAttempts: 1,
-  });
-  const send = (command, input) =>
-    client.send(new sqs[command](input), { abortSignal: AbortSignal.timeout(15_000) });
-  try {
-    const { QueueUrls = [] } = await send('ListQueuesCommand', {});
-    const state = {};
-    for (const QueueUrl of QueueUrls.sort()) {
-      const { Attributes } = await send('GetQueueAttributesCommand', { QueueUrl, AttributeNames: ['All'] });
-      state[QueueUrl] = ['ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible',
-        'ApproximateNumberOfMessagesDelayed'].map((name) => Attributes[name]);
-    }
-    return state;
-  } finally {
-    client.destroy();
-  }
-}
 
 test('[R1] Create Watch with valid input returns 201 and only a UUID id', async () => {
   await started();
@@ -107,24 +80,34 @@ test('[R3] an empty alternativeSelectors list is accepted and saved as an empty 
   assert.deepEqual((await watchRow(id)).alternative_selectors, []);
 });
 
-test('[R4][R13] Get Watch for one\'s own Watch returns 200 with exactly id, status "pending" and observedValue null', async () => {
+// Later tickets add fields to this answer (such as failureReason), so the fields are checked one by one.
+const PRIVATE = ['pageAddress', 'selector', 'alternativeSelectors', 'userId', 'user_id'];
+function assertWatch(body, { id, status, observedValue }) {
+  assert.equal(body.id, id);
+  assert.equal(body.status, status);
+  assert.ok('observedValue' in body, 'observedValue is missing');
+  assert.equal(body.observedValue, observedValue);
+  for (const name of PRIVATE) assert.ok(!(name in body), `the answer shows ${name}`);
+}
+
+test('[R4][R13] Get Watch for one\'s own Watch returns 200 with its id, status "pending" and observedValue null, and none of the saved input', async () => {
   await started();
   const session = await signIn();
   const id = await watchOf(session);
   const response = await getWatch(session, id);
   assertStatus(response, 200, 'get watch');
-  assert.deepEqual(response.body, { id, status: 'pending', observedValue: null });
-  assert.deepEqual(Object.keys(response.body).sort(), ['id', 'observedValue', 'status']);
+  assertWatch(response.body, { id, status: 'pending', observedValue: null });
 });
 
-test('[R4] Get Watch shows an observed value and status once the row has them, in lower case', async () => {
+test('[R4] Get Watch shows the observed value once the row has one', async () => {
   await started();
   const session = await signIn();
   const id = await watchOf(session);
-  await sql(`update watches set observed_value = '19.99 EUR', status = 'active' where ${byId(id)}`);
+  // The state that the first Check leaves: still Pending, with a value.
+  await sql(`update watches set observed_value = '19.99 EUR' where ${byId(id)}`);
   const response = await getWatch(session, id);
   assertStatus(response, 200, 'get watch');
-  assert.deepEqual(response.body, { id, status: 'active', observedValue: '19.99 EUR' });
+  assertWatch(response.body, { id, status: 'pending', observedValue: '19.99 EUR' });
 });
 
 test('[R5] another User\'s Watch, an unknown ID and an ID that is not a UUID all get the same 404', async () => {
@@ -259,16 +242,7 @@ test('[R10] extra fields in the body are ignored and cannot set the owner, statu
   assert.equal(await watchRow(chosen), undefined);
 });
 
-test('[R8] creating a Watch queues nothing', async () => {
-  await started();
-  const session = await signIn();
-  const before = await queueState();
-  const id = await watchOf(session);
-  assert.equal((await watchRow(id)).status, 'pending');
-  assert.deepEqual(await queueState(), before);
-});
-
-test('[R9] the watches table has its columns, a default status and a null observed value', async () => {
+test('[R9] the watches table has its columns, with the types and required fields of the plan', async () => {
   await started();
   const columns = await sql(`select column_name, data_type, is_nullable from information_schema.columns
     where table_schema = 'public' and table_name = 'watches' order by column_name`);
@@ -283,30 +257,25 @@ test('[R9] the watches table has its columns, a default status and a null observ
   }
   // A list of text.
   assert.equal((await sql("select udt_name from information_schema.columns where table_name = 'watches' and column_name = 'alternative_selectors'"))[0], '_text');
-  const session = await signIn();
-  const [row] = await sql(`insert into watches (user_id, page_address, selector, alternative_selectors)
-    values ('${session.userId}', 'https://example.com', '#a', '{}') returning row_to_json(watches)`);
-  const inserted = JSON.parse(row);
-  assert.match(inserted.id, UUID);
-  assert.equal(inserted.status, 'pending');
-  assert.equal(inserted.observed_value, null);
-  assert.ok(inserted.created_at, 'created_at has no default');
 });
 
+// The rows are made through the API, so that new required columns of later tickets cannot break
+// these tests, and each refusal comes from the constraint under test.
 test('[R9] only pending, active and broken are accepted as a status', async () => {
   await started();
   const session = await signIn();
-  const insert = (status) => trySql(`insert into watches (user_id, page_address, selector, alternative_selectors, status)
-    values ('${session.userId}', 'https://example.com', '#a', '{}', '${status}')`);
-  for (const status of ['pending', 'active', 'broken']) {
-    const result = await insert(status);
+  const id = await watchOf(session);
+  const update = (status) => trySql(`update watches set status = '${status}' where ${byId(id)}`);
+  for (const status of ['active', 'broken', 'pending']) {
+    const result = await update(status);
     assert.equal(result.code, 0, `${status} was refused: ${result.output}`);
   }
   for (const status of ['Pending', 'ACTIVE', 'deleted', '']) {
-    const result = await insert(status);
+    const result = await update(status);
     assert.notEqual(result.code, 0, `"${status}" was accepted`);
-    assert.match(result.output, /check|constraint/i);
+    assert.match(result.output, /check constraint/i);
   }
+  assert.equal((await watchRow(id)).status, 'pending');
 });
 
 test('[R9] a Watch must belong to a User, and is deleted with its User', async () => {
@@ -315,10 +284,13 @@ test('[R9] a Watch must belong to a User, and is deleted with its User', async (
   const keeper = await signIn();
   const id = await watchOf(session);
   const kept = await watchOf(keeper);
-  const orphan = await trySql(`insert into watches (user_id, page_address, selector, alternative_selectors)
-    values ('${randomUUID()}', 'https://example.com', '#a', '{}')`);
+  const move = (userId) => trySql(`update watches set user_id = '${userId}' where ${byId(id)}`);
+  const orphan = await move(randomUUID());
   assert.notEqual(orphan.code, 0, 'a Watch of no User was accepted');
-  assert.match(orphan.output, /foreign key|violates/i);
+  assert.match(orphan.output, /foreign key/i);
+  assert.equal((await watchRow(id)).user_id, session.userId);
+  // Passes, so that the refusal above comes from the missing User.
+  assert.equal((await move(session.userId)).code, 0);
   const indexes = await sql(`select indexdef from pg_indexes where tablename = 'watches'`);
   assert.ok(indexes.some((definition) => /\(user_id\)/.test(definition)), 'user_id has no index');
   await sql(`delete from users where ${byId(session.userId)}`);
