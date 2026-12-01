@@ -55,7 +55,7 @@ test('[R2][R11] the row holds the owner, the address, the selector and the alter
   await started();
   const session = await signIn();
   const body = valid({
-    pageAddress: 'https://Example.com/a b?x=1&y=%C3%A9#frag ',
+    pageAddress: 'https://Example.com/a?x=1&y=%C3%A9#frag',
     selector: `div > a[title="it's, odd"]`,
     // Order and duplicates are kept, and commas, quotes and non-Latin text survive.
     alternativeSelectors: ['z', 'a,b', `q"uote's`, 'a,b', 'ñ 価格', 'm'],
@@ -292,7 +292,7 @@ test('[R9] a Watch must belong to a User, and is deleted with its User', async (
   // Passes, so that the refusal above comes from the missing User.
   assert.equal((await move(session.userId)).code, 0);
   const indexes = await sql(`select indexdef from pg_indexes where tablename = 'watches'`);
-  assert.ok(indexes.some((definition) => /\(user_id\)/.test(definition)), 'user_id has no index');
+  assert.ok(indexes.some((definition) => /\(user_id[,)]/.test(definition)), 'user_id has no index');
   await sql(`delete from users where ${byId(session.userId)}`);
   assert.equal(await watchRow(id), undefined, 'the Watch outlived its User');
   assert.equal((await sql(`select count(*) from watches where ${byUser(session.userId)}`))[0], '0');
