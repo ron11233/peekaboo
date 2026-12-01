@@ -11,18 +11,19 @@
 // R7  our own error leaves the job on the queue, to be delivered again
 // R8  the plain request: browser User-Agent, redirects, the charset of the answer
 // R9  the API and the worker refuse to start without a valid FIRST_CHECK_QUEUE_URL
+// R12 when the job cannot be queued, Create Watch fails with 500 and does not hang
 // R10 the queue exists again after LocalStack restarts, and the first Check works after it
 // R11 the one-command start runs the worker and has the queue ready
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
-import { TEST_MODE, byId } from './auth-helpers.mjs';
+import { TEST_MODE, byId, request } from './auth-helpers.mjs';
 import {
   cleanup, composeOk, inspect, logs, sleep, sql, waitFor, waitForHealth,
 } from './helpers.mjs';
 import {
-  closeQueueClient, createWatchOn, getWatch, html, newSession, peekJobs, queueAttributes, queueCounts,
-  queueUrl, sendJob, setPage, shopRequests, startFirstCheckStack,
+  closeQueueClient, createWatchOn, getWatch, html, newSession, peekJobBodies, queueAttributes, queueCounts,
+  LONG_POLL_LEFTOVER, queueUrl, sendJob, setPage, shopRequests, startFirstCheckStack,
   waitForQueueEmpty, waitForValue, watchRow, withServiceSettings, withShop, withWorkerStopped,
 } from './first-check-helpers.mjs';
 
@@ -54,13 +55,14 @@ async function assertNoValue(session, id) {
 
 // Sets one page per case, creates a Watch for each, and returns the value each one gets.
 async function valuesOf(cases) {
-  const session = await newSession();
+  // A User for each case, so that a later limit on Watches per User does not matter.
   const watches = [];
   for (const [name, page, selector, options] of cases) {
-    watches.push([name, await readOnce(session, page, selector, options)]);
+    const session = await newSession();
+    watches.push([name, session, await readOnce(session, page, selector, options)]);
   }
   const values = {};
-  for (const [name, { id }] of watches) values[name] = (await waitForValue(session, id)).observedValue;
+  for (const [name, session, { id }] of watches) values[name] = (await waitForValue(session, id)).observedValue;
   return values;
 }
 
@@ -85,9 +87,9 @@ test('[R1][R11] with the worker stopped, a new Watch is already Pending in the d
   let id;
   await withWorkerStopped(async () => {
     id = await createWatchOn(session, shop.address);
-    const jobs = await peekJobs(id);
-    assert.equal(jobs.length, 1, 'expected exactly one job for the Watch');
-    assert.deepEqual(JSON.parse(jobs[0].Body), { watchId: id });
+    // The queue held nothing before, so it now holds exactly the job of this Watch.
+    assert.deepEqual(await queueCounts(), { waiting: 1, inFlight: 0, delayed: 0 });
+    assert.deepEqual((await peekJobBodies()).map((body) => JSON.parse(body)), [{ watchId: id }]);
     const row = await watchRow(id);
     assert.ok(row, 'the job is on the queue before the Watch is saved');
     assert.equal(row.status, 'pending');
@@ -214,7 +216,9 @@ test('[R4] all whitespace collapses to one space, the non-breaking space too, an
   assert.deepEqual(await run(cases), expected(cases));
 });
 
-test('[R4] a NUL character is removed, so that the value can be stored', async () => {
+// The parser already drops NUL, so this only guards against a NUL reaching the database. It is not
+// counted as a test of the removal itself.
+test('[R4] a page with NUL characters still gives a value that can be stored', async () => {
   await started();
   const session = await newSession();
   const { id } = await readOnce(session, html('<div id="t">19\u0000.9\u00009 EUR</div>'));
@@ -312,56 +316,27 @@ test('[R8] the answer is decoded with the charset of its Content-Type, and as UT
   assert.deepEqual(await run(cases), expected(cases));
 });
 
-test('[R5] a value that is already there is kept, and the job is gone', async () => {
+test('[R5] a value already there is kept, an Active Watch and a deleted Watch are left alone, and the worker goes on to the next job', async () => {
   await started();
   const session = await newSession();
   const page = html('<div id="t">from the page</div>');
-  let kept;
-  let other;
+  const ids = {};
   await withWorkerStopped(async () => {
-    kept = (await readOnce(session, page)).id;
-    other = (await readOnce(session, page)).id;
-    await sql(`update watches set observed_value = 'set before' where ${byId(kept)}`);
+    for (const name of ['kept', 'active', 'gone', 'next']) ids[name] = (await readOnce(session, page)).id;
+    await sql(`update watches set observed_value = 'set before' where ${byId(ids.kept)}`);
+    await sql(`update watches set status = 'active' where ${byId(ids.active)}`);
+    await sql(`delete from watches where ${byId(ids.gone)}`);
   });
-  assert.equal((await waitForValue(session, other)).observedValue, 'from the page');
+  // The Watch that is still Pending without a value does get the value, so the worker is working.
+  assert.equal((await waitForValue(session, ids.next)).observedValue, 'from the page');
   await waitForQueueEmpty();
-  const row = await watchRow(kept);
-  assert.equal(row.observed_value, 'set before');
-  assert.equal(row.status, 'pending');
-});
-
-test('[R5] an Active Watch is not changed, and the job is gone', async () => {
-  await started();
-  const session = await newSession();
-  const page = html('<div id="t">from the page</div>');
-  let active;
-  let pending;
-  await withWorkerStopped(async () => {
-    active = (await readOnce(session, page)).id;
-    pending = (await readOnce(session, page)).id;
-    await sql(`update watches set status = 'active' where ${byId(active)}`);
-  });
-  assert.equal((await waitForValue(session, pending)).observedValue, 'from the page');
-  await waitForQueueEmpty();
-  const row = await watchRow(active);
-  assert.equal(row.status, 'active');
-  assert.equal(row.observed_value, null);
-});
-
-test('[R5] a deleted Watch stays deleted, the job is gone, and the worker goes on to the next one', async () => {
-  await started();
-  const session = await newSession();
-  const page = html('<div id="t">from the page</div>');
-  let gone;
-  let next;
-  await withWorkerStopped(async () => {
-    gone = (await readOnce(session, page)).id;
-    next = (await readOnce(session, page)).id;
-    await sql(`delete from watches where ${byId(gone)}`);
-  });
-  assert.equal((await waitForValue(session, next)).observedValue, 'from the page');
-  await waitForQueueEmpty();
-  assert.equal(await watchRow(gone), undefined);
+  const kept = await watchRow(ids.kept);
+  assert.equal(kept.observed_value, 'set before');
+  assert.equal(kept.status, 'pending');
+  const active = await watchRow(ids.active);
+  assert.equal(active.status, 'active');
+  assert.equal(active.observed_value, null);
+  assert.equal(await watchRow(ids.gone), undefined);
 });
 
 test('[R5] a second job for a Watch that has its value does not overwrite it, even though the page changed', async () => {
@@ -443,7 +418,10 @@ for (const [name, value] of [['missing', null], ['not an address', 'not a queue 
     const page = await setPage(html('<div id="t">19.99</div>'));
     let id;
     try {
+      await waitForQueueEmpty();
       await withServiceSettings('worker', { FIRST_CHECK_QUEUE_URL: value }, async () => {
+        // The old worker may have left a long poll open on the queue, which would take the job.
+        await sleep(LONG_POLL_LEFTOVER);
         await waitFor('the worker to name the setting', async () => (await logs('worker')).includes('FIRST_CHECK_QUEUE_URL'), 60_000);
         id = await createWatchOn(session, page.address);
         await sleep(10_000);
@@ -459,6 +437,28 @@ for (const [name, value] of [['missing', null], ['not an address', 'not a queue 
     await waitForQueueEmpty();
   });
 }
+
+test('[R12] when the queue cannot be reached, Create Watch fails with 500 within seconds, and works again afterwards', async () => {
+  await started();
+  const session = await newSession();
+  const page = await setPage(html('<div id="t">19.99</div>'));
+  await composeOk(['pause', 'localstack'], { files: withShop() });
+  try {
+    const began = Date.now();
+    const response = await request('POST', '/watches', {
+      body: { pageAddress: page.address, selector: '#t', alternativeSelectors: [] },
+      headers: { authorization: `Bearer ${session.accessToken}` },
+    });
+    assert.equal(response.status, 500, response.text);
+    assert.ok(Date.now() - began < 20_000, `the request took ${Date.now() - began} ms`);
+  } finally {
+    await composeOk(['unpause', 'localstack'], { files: withShop() });
+  }
+  await waitFor('LocalStack to be healthy', async () => (await inspect('localstack')).State.Health?.Status === 'healthy', 120_000);
+  const { id } = await readOnce(session, html('<div id="t">after the pause</div>'));
+  assert.equal((await waitForValue(session, id, 120_000)).observedValue, 'after the pause');
+  await waitForQueueEmpty();
+});
 
 test('[R10] the queue exists the moment LocalStack is healthy again after a restart, and a first Check works after it', async () => {
   await started();

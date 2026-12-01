@@ -40,12 +40,18 @@ export async function withServiceSettings(service, settings, body) {
   });
 }
 
-export const stopWorker = () => composeOk(['stop', 'worker'], { files: withShop() });
 export const startWorker = () => composeOk(['start', 'worker'], { files: withShop() });
+
+// A long poll lasts at most 20 seconds. One that a stopped worker left open on the queue would
+// still take the next job and let it vanish for the visibility timeout (2 minutes).
+export const LONG_POLL_LEFTOVER = 21_000;
 
 // Runs `body` while the worker is stopped, so that jobs wait on the queue.
 export async function withWorkerStopped(body) {
-  await stopWorker();
+  // A job still being handled would be taken from the queue by the stop.
+  await waitForQueueEmpty();
+  await composeOk(['stop', 'worker'], { files: withShop() });
+  await sleep(LONG_POLL_LEFTOVER);
   try {
     return await body();
   } finally {
@@ -155,17 +161,13 @@ export async function queueAttributes() {
   return Attributes;
 }
 
-// Looks at the jobs without taking them: they stay visible. Returns the messages naming `watchId`.
-export async function peekJobs(watchId) {
-  const url = await queueUrl();
-  const found = new Map();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { Messages = [] } = await send(new ReceiveMessageCommand({
-      QueueUrl: url, MaxNumberOfMessages: 10, VisibilityTimeout: 0, WaitTimeSeconds: 1,
-    }));
-    for (const message of Messages) if (message.Body.includes(watchId)) found.set(message.MessageId, message);
-  }
-  return [...found.values()];
+// The bodies of the jobs on the queue, read without taking them. One receive only, because every
+// receive counts as a delivery, and a later ticket gives the queue a limit of deliveries.
+export async function peekJobBodies() {
+  const { Messages = [] } = await send(new ReceiveMessageCommand({
+    QueueUrl: await queueUrl(), MaxNumberOfMessages: 10, VisibilityTimeout: 0, WaitTimeSeconds: 1,
+  }));
+  return Messages.map((message) => message.Body);
 }
 
 export async function sendJob(watchId) {
