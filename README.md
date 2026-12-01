@@ -12,7 +12,7 @@ First [get a LocalStack token](#localstack-token). Then:
 docker compose up --build --watch --force-recreate
 ```
 
-This starts PostgreSQL and a local queue (LocalStack), applies new migrations, then starts the API:
+This starts PostgreSQL and a local queue (LocalStack), applies new migrations, then starts the API and the worker:
 
 ```sh
 curl http://localhost:3000/health
@@ -20,7 +20,7 @@ curl http://localhost:3000/health
 
 It returns 200 if the API reaches the database within 3 seconds, otherwise 503. An API that starts while the database is unreachable or rejects the login keeps retrying and accepts no requests until it connects, so look for the reason in its logs.
 
-Editing a file in `server/src` restarts the API. A changed `package-lock.json` rebuilds it. The API (port 3000), PostgreSQL (port 5432) and the queue (port 4566) accept connections from this machine only.
+Editing a file in `server/src` restarts the API and the worker. A changed `package-lock.json` rebuilds it. The API (port 3000), PostgreSQL (port 5432) and the queue (port 4566) accept connections from this machine only.
 
 Always start with the whole command:
 
@@ -56,7 +56,11 @@ Without a valid token the start command stops, and the `localstack` log says `Li
 
 ## Local queue
 
-The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. No queues are created at startup, and queues and messages are lost when LocalStack restarts. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
+The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the queue `first-check` (a job that was taken and not deleted comes back after 2 minutes). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
+
+## Worker
+
+The worker is a second container from the same image as the API, with no port. It runs `npm run start:worker:dev` (with watch, like the API); `server/src/worker.ts` is its entry point. On SIGTERM it finishes the job it is handling and exits. See the log with `docker compose logs worker`. "Handle one job" is `FirstCheckService.handle`, apart from the polling loop.
 
 ## Sign-in
 
@@ -84,6 +88,9 @@ A signed-in User creates a Watch and reads it back. Both routes need `Authorizat
 | `GET /watches/<id>` | none | 200 `{ "id": "<uuid>", "status": "pending", "observedValue": null }` |
 
 - A new Watch is Pending, and `observedValue` is `null` until it has been read.
+- Once the Watch is saved, a job `{"watchId": "<uuid>"}` goes on the `first-check` queue. If that fails, the request gets 500 (after 5 seconds at most) and the Pending Watch stays.
+- The worker takes jobs one at a time and reads the page with a plain request: redirects are followed, it gives up after 30 seconds, and it sends a Chrome `User-Agent`. The selector must match exactly one element. Its text loses `script` and `style` content; `<br>` and block elements (such as `div`, `p`, `li` and table parts) become spaces, inline tags add none; all whitespace, including the non-breaking space, collapses to one space; and the result is trimmed. `observedValue` then shows it while the Watch is still Pending. The value is stored only if the Watch is still Pending and has none.
+- A problem with the page (no answer, a status other than 2xx, a selector that matches 0 or 2 or more elements or is invalid, no text) leaves `observedValue` `null`, and the job is dropped without a retry. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes.
 - `pageAddress` and `selector` must be non-empty text, and `alternativeSelectors` a list of non-empty text; the list may be empty. Otherwise 400, with a message that names the field. Extra fields are ignored. Only the shape is checked, not whether the address is allowed.
 - A missing or invalid access token gets 401. A User only sees their own Watches: another User's Watch, an unknown ID and an ID that is not a UUID all get the same 404.
 
@@ -110,7 +117,9 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET` or `GOOGLE_CLIENT_ID` is missing or invalid. The migration step needs only the database settings.
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, and the migration step only the database settings.
+
+`FIRST_CHECK_QUEUE_URL` is the address of the first Check queue. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 ### Test mode
 
@@ -152,7 +161,7 @@ npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. They also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). They also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
 
 ## CI
 

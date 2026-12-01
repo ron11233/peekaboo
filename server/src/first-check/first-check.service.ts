@@ -1,0 +1,51 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Watch } from '../watches/watch.entity.js';
+import { readPagePlain } from './read-page.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function watchIdOf(body: string): string | undefined {
+  try {
+    const { watchId } = JSON.parse(body);
+    return typeof watchId === 'string' && UUID.test(watchId) ? watchId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Handles one first-check job. Kept apart from the polling loop, so that something else (a
+// Lambda, later) can call it. Returns when the job is done and can be deleted: even when the page
+// gave no value, because that is not retried. Throws on our own errors, so that the job stays on
+// the queue and comes back.
+@Injectable()
+export class FirstCheckService {
+  private readonly logger = new Logger(FirstCheckService.name);
+
+  constructor(@InjectRepository(Watch) private readonly watches: Repository<Watch>) {}
+
+  async handle(body: string): Promise<void> {
+    const watchId = watchIdOf(body);
+    if (!watchId) {
+      this.logger.warn('Dropped a job that has no valid watchId');
+      return;
+    }
+    const watch = await this.watches.findOneBy({ id: watchId });
+    if (!watch || watch.status !== 'pending' || watch.observedValue !== null) {
+      return;
+    }
+    const page = await readPagePlain(watch.pageAddress, watch.selector);
+    if (!page.ok) {
+      this.logger.warn(`First check of Watch ${watchId} gave no value: ${page.problem}`);
+      return;
+    }
+    // The Watch may have changed while the page was read, so the update checks it again.
+    await this.watches
+      .createQueryBuilder()
+      .update()
+      .set({ observedValue: page.text })
+      .where('id = :id AND status = :status AND observed_value IS NULL', { id: watchId, status: 'pending' })
+      .execute();
+  }
+}
