@@ -135,7 +135,7 @@ test('[R1] an address that the URL parser rejects gets 400 invalid_input and a m
 test('[R1] a selector that cheerio rejects gets 400 invalid_input and a message, and creates no row', async () => {
   await started();
   const session = await newSession();
-  for (const selector of ['div[', '###', '::nope', '>>', 'div:nth-child(']) {
+  for (const selector of ['div[', '###', '::nope', '>>', 'div:nth-child(', 'p[', 'p >> a', '#']) {
     assertRefusal(await createWatch(session, valid({ selector })), 400, 'invalid_input', selector);
   }
   assert.equal(await watchesOf(session), 0);
