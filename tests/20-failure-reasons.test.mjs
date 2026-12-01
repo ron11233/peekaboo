@@ -4,7 +4,8 @@
 // R1  Create Watch refuses an address that the URL parser rejects, a selector that cheerio rejects,
 //     and the existing shape errors, with 400 {reason: "invalid_input", message}, and creates no row
 // R2  a scheme other than http or https gets 422 {reason: "address_not_allowed", message} and no row;
-//     "HTTP://" and "HTTPS://" addresses (also with a user and password) are accepted and stored as sent
+//     "HTTP://" and "HTTPS://" addresses are accepted and stored as sent
+//     an address with a user name or a password gets 422 address_not_allowed and no row
 // R3  when the first Check cannot be queued, Create Watch answers 500 {reason: "first_check_not_queued",
 //     message} within 20 seconds, and the Watch is removed
 // R4  page problems get a reason: 404 and 410 page_gone; 401, 403, 429 and Cloudflare's challenge
@@ -97,8 +98,9 @@ async function outcomesOf(cases) {
   return results;
 }
 
-// Every case must end Pending with no value, and the reason that the case names. A page of the fake
-// shop was requested once (a redirect loop is requested again on every redirect).
+// Every case must end Pending with no value, and the reason that the case names. A case with `once`
+// (an answer by status code) must have been requested exactly once: no retry. Other cases are not
+// counted, because a later ticket reads a page again with the browser before giving element_not_found.
 async function assertReasons(cases) {
   for (const { one, id, shop, body } of await outcomesOf(cases)) {
     assert.equal(body.failureReason, one.reason, `${one.name}: ${JSON.stringify(body)}`);
@@ -108,12 +110,12 @@ async function assertReasons(cases) {
     assert.equal(row.failure_reason, one.reason, `${one.name}: row`);
     assert.equal(row.status, 'pending', one.name);
     assert.equal(row.observed_value, null, one.name);
-    if (shop && !one.repeats) assert.equal((await shopRequests(shop.path)).length, 1, `${one.name}: requests`);
+    if (shop && one.once) assert.equal((await shopRequests(shop.path)).length, 1, `${one.name}: requests`);
   }
 }
 
 const withElement = html('<p>Price</p><span id="t">19.99 EUR</span>');
-const answered = (status, headers) => ({ name: `${status}${headers ? ' with a challenge header' : ''}`, markup: withElement, options: { status, headers } });
+const answered = (status, headers) => ({ name: `${status}${headers ? ' with a challenge header' : ''}`, markup: withElement, options: { status, headers }, once: true });
 const CHALLENGE = { 'cf-mitigated': 'challenge' };
 
 // R1 -----------------------------------------------------------------------------------------------
@@ -180,15 +182,11 @@ test('[R2] ftp, file, javascript, data and mailto addresses get 422 address_not_
   await waitForQueueEmpty();
 });
 
-test('[R2] HTTP:// and HTTPS:// addresses, and one with a user and password, are accepted and stored exactly as sent', async () => {
+test('[R2] HTTP:// and HTTPS:// addresses are accepted and stored exactly as sent', async () => {
   await started();
   const session = await newSession();
   const page = await setPage(html('<span id="t">19.99 EUR</span>'));
-  const sent = [
-    `HTTP://fake-shop:8080/${page.path}`,
-    'HTTPS://Example.com/Some/Path?Q=1#Frag',
-    'https://user:pass@fake-shop:8080/private',
-  ];
+  const sent = [`HTTP://fake-shop:8080/${page.path}`, 'HTTPS://Example.com/Some/Path?Q=1#Frag'];
   const ids = [];
   for (const pageAddress of sent) {
     const response = await createWatch(session, valid({ pageAddress }));
@@ -200,6 +198,23 @@ test('[R2] HTTP:// and HTTPS:// addresses, and one with a user and password, are
   assertRefusal(await createWatch(session, valid({ pageAddress: 'HTTPX://fake-shop:8080/x' })), 422, 'address_not_allowed', 'HTTPX');
   // The upper case scheme is read like any other.
   assert.equal((await waitForValue(session, ids[0])).observedValue, '19.99 EUR');
+  await waitForQueueEmpty();
+});
+
+test('[R2] an address with a user name or a password gets 422 address_not_allowed and a message, and creates no row', async () => {
+  await started();
+  const session = await newSession();
+  const addresses = [
+    'https://user:pass@fake-shop:8080/private', 'http://user@fake-shop:8080/private',
+    'HTTP://:secret@fake-shop:8080/private',
+  ];
+  for (const pageAddress of addresses) {
+    assertRefusal(await createWatch(session, valid({ pageAddress })), 422, 'address_not_allowed', pageAddress);
+  }
+  assert.equal(await watchesOf(session), 0);
+  // The same address without the credentials is fine.
+  assertStatus(await createWatch(session, valid({ pageAddress: 'https://fake-shop:8080/private' })), 201, 'without credentials');
+  assert.equal(await watchesOf(session), 1);
   await waitForQueueEmpty();
 });
 
@@ -239,7 +254,7 @@ test('[R4] 404 and 410 give page_gone, even when the page body holds the element
   await assertReasons([
     { ...answered(404), reason: 'page_gone' },
     { ...answered(410), reason: 'page_gone' },
-    { name: '404 with no body', markup: '', options: { status: 404 }, reason: 'page_gone' },
+    { name: '404 with no body', markup: '', options: { status: 404 }, reason: 'page_gone', once: true },
   ]);
 });
 
@@ -265,11 +280,11 @@ test('[R4] other non-2xx answers, a redirect loop, an unknown host and a refused
     { ...answered(400), reason: 'unreachable' },
     { ...answered(451), reason: 'unreachable' },
     {
-      name: 'a redirect loop', markup: '', reason: 'unreachable', repeats: true,
+      name: 'a redirect loop', markup: '', reason: 'unreachable',
       options: (path) => ({ status: 302, headers: { location: `${SHOP}/${path}` } }),
     },
     { name: 'an unknown host', address: 'http://peekaboo-no-such-host.invalid/page', reason: 'unreachable' },
-    { name: 'a refused connection', address: 'http://fake-shop:9/page', reason: 'unreachable' },
+    { name: 'a refused connection', address: 'http://fake-shop:8081/page', reason: 'unreachable' },
   ]);
 });
 
@@ -359,9 +374,9 @@ test('[R6] after a Failure the Watch stays Pending with the reason, the job is g
   assert.deepEqual(await queueCounts(), { waiting: 0, inFlight: 0, delayed: 0 });
 
   // The operator still gets the free text next to the Watch.
-  const line = (await logs('worker')).split('\n').find((text) => text.includes(id));
-  assert.ok(line, 'the worker did not log the problem with the Watch ID');
-  assert.ok(line.includes('404'), `the logged problem does not say what the page answered: ${line}`);
+  const logged = (await logs('worker')).split('\n').filter((text) => text.includes(id));
+  assert.ok(logged.length > 0, 'the worker did not log anything with the Watch ID');
+  assert.ok(logged.some((text) => text.includes('404')), `no logged line with the Watch ID says what the page answered:\n${logged.join('\n')}`);
 
   const before = await watchRow(id);
   const response = await confirmWatch(session, id);
