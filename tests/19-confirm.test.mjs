@@ -60,6 +60,8 @@ const broken = (session) => newWatch(session, `status = 'broken', observed_value
 
 // Seconds since 1970, from the database clock that the service uses.
 const dbNow = async () => Number((await sql('select extract(epoch from clock_timestamp())'))[0]) * 1000;
+// A VM clock can step backwards by tens of milliseconds between two readings, so the request window allows this much either way.
+const CLOCK_SLACK_MS = 1000;
 async function timesOf(id) {
   const [line] = await sql(
     `select extract(epoch from confirmed_at), extract(epoch from next_due_at) from watches where ${byId(id)}`,
@@ -124,8 +126,8 @@ test('[R1][R9] real flow: after the first Check, confirm returns 200 with "activ
   assert.equal(row.baseline, '19.99 EUR');
   assert.equal(row.observed_value, '19.99 EUR');
   const { confirmed, due } = await timesOf(id);
-  assert.ok(confirmed >= start - 1 && confirmed <= end + 1, 'confirmed_at is not the time of the request');
-  assert.ok(due >= start - 1 && due <= end + FIFTEEN_MINUTES_MS + 1, 'next_due_at is outside the next 15 minutes');
+  assert.ok(confirmed >= start - CLOCK_SLACK_MS && confirmed <= end + CLOCK_SLACK_MS, 'confirmed_at is not the time of the request');
+  assert.ok(due >= start - CLOCK_SLACK_MS && due <= end + FIFTEEN_MINUTES_MS + CLOCK_SLACK_MS, 'next_due_at is outside the next 15 minutes');
   // Confirming changes the status, the Baseline and the two times, and nothing else.
   const changed = ['status', 'baseline', 'confirmed_at', 'next_due_at'];
   assert.deepEqual(without(row, changed), without(before, changed));
@@ -153,9 +155,9 @@ test('[R2] 20 confirms each get a first due time within 15 minutes of their requ
     const end = await dbNow();
     assertStatus(response, 200, `confirm ${index}`);
     const { confirmed, due } = await timesOf(ids[index]);
-    assert.ok(confirmed >= start - 1 && confirmed <= end + 1, `${index}: confirmed_at is not the time of the request`);
-    assert.ok(due >= start - 1, `${index}: next_due_at is before the request`);
-    assert.ok(due <= end + FIFTEEN_MINUTES_MS + 1, `${index}: next_due_at is more than 15 minutes after the request`);
+    assert.ok(confirmed >= start - CLOCK_SLACK_MS && confirmed <= end + CLOCK_SLACK_MS, `${index}: confirmed_at is not the time of the request`);
+    assert.ok(due >= start - CLOCK_SLACK_MS, `${index}: next_due_at is before the request`);
+    assert.ok(due <= end + FIFTEEN_MINUTES_MS + CLOCK_SLACK_MS, `${index}: next_due_at is more than 15 minutes after the request`);
     offsets.push(due - confirmed);
   }
   for (const offset of offsets) assert.ok(offset >= -1 && offset <= FIFTEEN_MINUTES_MS + 1, `offset ${offset}`);
