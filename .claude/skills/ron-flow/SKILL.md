@@ -1,6 +1,6 @@
 ---
 name: ron-flow
-description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, get the tests reviewed and frozen, then run developer, QA and reviewer for the code, with up to two rounds for the tests and three for the code, report what was built, then ask before pushing.
+description: Take one ticket from enrichment to a pull request - enrich it and stop for a clean session; on the next run, preview the change, get the tests reviewed and frozen, then run developer, QA and reviewer for the code, with up to two rounds for the tests and three for the code, report what was built, then push, open a pull request and wait for CI without merging.
 argument-hint: "<issue number> [spec path]"
 disable-model-invocation: true
 ---
@@ -98,7 +98,7 @@ When the phases end, passed or not, wait for the preview if it is still running.
 
 Summarise the rounds used in each phase, the branch and commits, the frozen test commit, the latest QA and reviewer verdicts, and every open finding.
 
-- **Every phase succeeded** (for tests only, including the QA run)**:** point out any concern in the result report, then ask whether to push the branch and open a pull request. Only after an explicit yes, push and open it against `main`, with `Closes #<issue>` in the description.
+- **Every phase succeeded** (for tests only, including the QA run) **and the result report doesn't say the change is unsafe to merge:** don't ask. Push the branch and open a pull request against `main`, with `Closes #<issue>` in the description. Give the user the link and point out any concern in the result report. Then wait for the pull request's CI checks to finish (for example `gh pr checks <number> --watch`, run in the background) and report the result. If a check fails, name it and ask how to continue; don't fix anything.
 - **Otherwise:** push nothing, and ask how to continue.
 
-Never merge.
+Never merge, even when CI passes. Only the user merges, or tells you to.
