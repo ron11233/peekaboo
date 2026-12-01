@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { databaseOptions } from './database/database-options.js';
 import { HealthModule } from './health/health.module.js';
 import { InvalidJsonFilter } from './invalid-json.filter.js';
+import { WatchesModule } from './watches/watches.module.js';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { InvalidJsonFilter } from './invalid-json.filter.js';
     }),
     HealthModule,
     AuthModule.register(),
+    WatchesModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: InvalidJsonFilter }],
 })
