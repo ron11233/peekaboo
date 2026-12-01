@@ -223,3 +223,13 @@ Newest last.
 - **Design choice:** The stronger model goes where a mistake is hardest to catch. All four change at once, although the agent suggested starting with two. Enrichment and the coordinator follow my session; I declined an extra step in `ron-flow` that would remind me to switch to Opus for planning. Entry 20 is on the branch of PR #50, so this one is numbered 21.
 - **Known risk:** The choices are judgement, not measurements, and changing all four with the new test rules makes causes hard to tell apart. The aliases `opus` and `sonnet` move to newer models over time. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would override the effort settings.
 - **Result:** Not yet observed.
+
+### 22. Adding tests is always allowed
+
+- **Date:** 2026-12-01
+- **Files:** `.claude/agents/developer.md`, `.claude/agents/qa.md`, `.claude/agents/reviewer.md`, `.claude/skills/ron-flow/SKILL.md`
+- **Problem:** On #56 the code reviewer found a selector bug, and the fix went in without a test. QA wrote that no test covered it "because the tests are frozen. Adding one needs your approval", and the main session passed that on. The developer's rules already said "You may only add tests", but `qa`, `reviewer` and `ron-flow` only said frozen tests must be "unchanged", which reads as if adding one is a change.
+- **Change:** I asked for adding tests to be always allowed. All four files now say so: new test files, cases and helpers need no approval, after the freeze too. Frozen still means an existing test, helper or test setting needs my approval to change. The developer adds a test when a code-step fix has none and lists tests added after the freeze. The reviewer reviews them with the code and may suggest one.
+- **Design choice:** Only adding is relaxed. Protection of the tests already on `main` stays, because those guard earlier tickets. Tests added after the freeze get a code review but no separate test review, so no extra round is needed.
+- **Known risk:** A test added during the code step is written after the code, so it is not first seen failing, and it gets less scrutiny than a test review. A code-only ticket that needs new behaviour tested still makes the developer report BLOCKED.
+- **Result:** Not yet observed.

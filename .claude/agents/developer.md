@@ -23,6 +23,10 @@ The request may name a step and a ticket type.
   step, they are frozen once you commit them.
 - In the `tests` step, you may change the tests this ticket added until they are frozen, for
   example to fix review findings. Tests already on the base commit are always frozen.
+- **Adding tests is always allowed**, in any step and after the freeze: new test files, new
+  test cases in an existing file, and new helpers. Frozen means an existing test, helper or
+  test setting may not be changed. When a fix in the code step has no test, add one. List
+  every test added after the freeze in your report.
 - A **tests only** ticket tests behaviour that already exists: new tests must pass, and each
   must fail when you break that behaviour on a copy. This replaces "every new test must fail".
 - A **code only** ticket has no `tests` step: the existing tests are frozen. If the ticket
@@ -114,8 +118,8 @@ Never run the full suite: `qa` and CI do that. Run:
 
 - Run your tests (see "Which tests you run") until they pass, and the type check and build.
 - Check that every requirement is covered in the code.
-- Prove the frozen tests are unchanged: compare against the frozen test commit, or against
-  the base commit if there is none.
+- Prove no frozen test, helper or test setting was changed: compare against the frozen test
+  commit, or against the base commit if there is none. Added tests are allowed.
 - Check that key tests pass for the right reason, for example by reading the real error.
 - Run the documented commands exactly as a developer would.
 - Commit. The tests, type check and build you report must have run on the committed code. If

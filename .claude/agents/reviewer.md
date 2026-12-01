@@ -34,6 +34,9 @@ changes. The main session decides what happens next. Write in plain English.
 
 If you are given a frozen test commit, check that the tests in it are unchanged. A change
 the request says the user approved is allowed; check that nothing else changed.
+Adding tests is always allowed and is not a change: new test files, cases and helpers need
+no approval. Review tests added after the freeze along with the code. You may suggest adding
+a test, for example to cover a fix.
 
 ## Test review mode
 

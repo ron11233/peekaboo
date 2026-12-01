@@ -28,6 +28,8 @@ decides what happens next. Write in plain English.
    was weakened.
    If you are given a frozen test commit, check that the tests in it are unchanged. A change
    the request says the user approved is allowed; check that nothing else changed.
+   Adding tests is always allowed and is not a change: new test files, cases and helpers
+   need no approval. Check that they are sound like any other test.
 4. Check that each requirement is met and that its tests would fail if it broke.
 5. Try to break it: happy paths, edge cases and tricky cases such as restarts, outages,
    bad input and leftover state, beyond what the tests cover.
