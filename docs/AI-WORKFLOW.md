@@ -233,3 +233,13 @@ Newest last.
 - **Design choice:** Only adding is relaxed. Protection of the tests already on `main` stays, because those guard earlier tickets. Tests added after the freeze get a code review but no separate test review, so no extra round is needed.
 - **Known risk:** A test added during the code step is written after the code, so it is not first seen failing, and it gets less scrutiny than a test review. A code-only ticket that needs new behaviour tested still makes the developer report BLOCKED.
 - **Result:** Not yet observed.
+
+### 23. `ron-flow` opens the pull request itself when everything passed
+
+- **Date:** 2026-12-01
+- **File:** `.claude/skills/ron-flow/SKILL.md`
+- **Problem:** On #8 every phase passed in its first round, and `ron-flow` still stopped to ask whether to push. I said yes and then had to ask separately for the CI result before merging myself, so the pause added a turn without adding a decision.
+- **Change:** I asked for the flow to push and open the pull request without asking when the tests phase, QA and the code review all passed and the result report doesn't call the change unsafe to merge. It then waits for the pull request's CI checks and reports them. If a check fails, it names the check and asks how to continue. It still never merges, even when CI passes.
+- **Design choice:** Merging stays with me, so a pull request is the last thing the flow does on its own. A result report that calls the change unsafe still stops the flow before pushing, like a failed phase.
+- **Known risk:** A concern in the result report that isn't phrased as "unsafe" no longer stops the push; I only see it next to the link. Waiting for CI keeps the session busy for as long as the slowest CI group runs (about 25 minutes on #8).
+- **Result:** Not yet observed.
