@@ -1,0 +1,11 @@
+# Added by the first Check tests only (ticket #56): `-f compose.yaml -f tests/compose.fake-shop.yaml`.
+# The worker reaches the shop as http://fake-shop:8080/..., the tests set its pages on 127.0.0.1:8081.
+services:
+  fake-shop:
+    image: node:24-alpine
+    command: ['node', '/app/server.mjs']
+    volumes:
+      # Relative to the project directory, which is the one of compose.yaml.
+      - ./tests/fake-shop:/app:ro
+    ports:
+      - '127.0.0.1:8081:8080'

@@ -12,6 +12,15 @@ x-database-settings: &database-settings
   DATABASE_PASSWORD: ${DATABASE_PASSWORD:-peekaboo}
   DATABASE_NAME: ${DATABASE_NAME:-peekaboo}
 
+# The first Check queue: its address, and the local queue's endpoint and dummy credentials.
+# A deployment sets the real address and uses its own AWS credentials, without SQS_ENDPOINT.
+x-queue-settings: &queue-settings
+  FIRST_CHECK_QUEUE_URL: http://localstack:4566/000000000000/first-check
+  SQS_ENDPOINT: http://localstack:4566
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+
 services:
   db:
     image: postgres:18
@@ -42,6 +51,21 @@ services:
     # In memory, so that nothing is kept and no unnamed volumes pile up.
     tmpfs:
       - /var/lib/localstack
+    volumes:
+      # Creates the queues each time LocalStack is ready.
+      - ./localstack/init/ready.d:/etc/localstack/init/ready.d:ro
+    healthcheck:
+      # Healthy only once the init scripts are done: the built-in check says healthy before.
+      test:
+        - CMD
+        - python3
+        - -c
+        - >-
+          import json, sys, urllib.request as u;
+          sys.exit(0 if json.load(u.urlopen('http://localhost:4566/_localstack/init/ready', timeout=2))['completed'] else 1)
+      interval: 2s
+      timeout: 5s
+      retries: 60
 
   # Applies new migrations, then exits.
   migrate:
@@ -56,7 +80,7 @@ services:
     build: ./server
     init: true
     environment:
-      <<: *database-settings
+      <<: [*database-settings, *queue-settings]
       # Local defaults, dummies that the optional .env file can override. Real sign-in with
       # Google needs your own client ID. Never reuse the secret in the cloud.
       AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:-local-development-secret-never-use-in-the-cloud}
@@ -67,6 +91,26 @@ services:
       migrate:
         condition: service_completed_successfully
       # The health check is built into the image.
+      localstack:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync
+          path: ./server/src
+          target: /app/src
+        - action: rebuild
+          path: ./server/package-lock.json
+
+  # Takes first Check jobs from the queue and reads the pages. Same image as the API, no port.
+  worker:
+    build: ./server
+    init: true
+    command: ['npm', 'run', 'start:worker:dev']
+    environment:
+      <<: [*database-settings, *queue-settings]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       localstack:
         condition: service_healthy
     develop:

@@ -1,0 +1,178 @@
+// Shared helpers for the first Check tests (ticket #56): a stack that also runs the fake shop,
+// the local queue read directly, and the worker stopped and started.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import {
+  GetQueueAttributesCommand, GetQueueUrlCommand, ReceiveMessageCommand, SQSClient, SendMessageCommand,
+} from '@aws-sdk/client-sqs';
+import { TEST_MODE, assertStatus, request, signIn } from './auth-helpers.mjs';
+import {
+  composeOk, down, inspect, path, sleep, sql, waitFor, waitForHealth, withSettings,
+} from './helpers.mjs';
+
+export const FAKE_SHOP_FILE = path('tests', 'compose.fake-shop.yaml');
+const SHOP_CONTROL = 'http://127.0.0.1:8081';
+export const SHOP = 'http://fake-shop:8080';
+export const QUEUE_NAME = 'first-check';
+
+// The files of every Compose command that must know about the fake shop.
+export const withShop = (files = [path('compose.yaml')]) => [...files, FAKE_SHOP_FILE];
+
+// A fresh stack from an empty database, with test mode on for the API and the fake shop added.
+export async function startFirstCheckStack() {
+  await down();
+  await withSettings('api', TEST_MODE, (files) => composeOk(['up', '--build', '-d'], { files: withShop(files) }));
+  await waitForHealth(200);
+  await waitFor('the fake shop to answer', async () => {
+    try {
+      return (await fetch(`${SHOP_CONTROL}/_control/requests/x`, { signal: AbortSignal.timeout(2000) })).ok;
+    } catch {
+      return false;
+    }
+  }, 60_000);
+}
+
+// Recreates one service with changed settings, then restores it with `restore` afterwards.
+export async function withServiceSettings(service, settings, body) {
+  await withSettings(service, settings, async (files) => {
+    await composeOk(['up', '-d', '--no-deps', '--force-recreate', service], { files: withShop(files) });
+    await body();
+  });
+}
+
+export const startWorker = () => composeOk(['start', 'worker'], { files: withShop() });
+
+// A long poll lasts at most 20 seconds. One that a stopped worker left open on the queue would
+// still take the next job and let it vanish for the visibility timeout (2 minutes).
+export const LONG_POLL_LEFTOVER = 21_000;
+
+// Runs `body` while the worker is stopped, so that jobs wait on the queue.
+export async function withWorkerStopped(body) {
+  // A job still being handled would be taken from the queue by the stop.
+  await waitForQueueEmpty();
+  await composeOk(['stop', 'worker'], { files: withShop() });
+  await sleep(LONG_POLL_LEFTOVER);
+  try {
+    return await body();
+  } finally {
+    await startWorker();
+  }
+}
+
+// The fake shop ------------------------------------------------------------------------------
+
+// Sets a page on the fake shop under a new path. Returns its path and the address of the Watch.
+export async function setPage(html, options = {}) {
+  const pagePath = options.path ?? `page-${randomUUID()}`;
+  const { path: ignored, ...page } = options;
+  const response = await fetch(`${SHOP_CONTROL}/_control/pages/${pagePath}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ body: html, ...page }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal(response.status, 204, 'the fake shop refused the page');
+  return { path: pagePath, address: `${SHOP}/${pagePath}` };
+}
+
+export async function shopRequests(pagePath) {
+  const response = await fetch(`${SHOP_CONTROL}/_control/requests/${pagePath}`, { signal: AbortSignal.timeout(10_000) });
+  return response.json();
+}
+
+export const html = (body) => `<!doctype html><html><head><title>Shop</title></head><body>${body}</body></html>`;
+
+// Watches --------------------------------------------------------------------------------------
+
+const bearer = (session) => ({ authorization: `Bearer ${session.accessToken}` });
+
+export async function createWatchOn(session, address, selector = '#t') {
+  const response = await request('POST', '/watches', {
+    body: { pageAddress: address, selector, alternativeSelectors: [] },
+    headers: bearer(session),
+  });
+  assertStatus(response, 201, 'create watch');
+  return response.body.id;
+}
+
+export const getWatch = (session, id) => request('GET', `/watches/${id}`, { headers: bearer(session) });
+
+// Polls Get Watch every 2 seconds, for up to 60, until the Watch has a value.
+export async function waitForValue(session, id, timeout = 60_000) {
+  let last;
+  await waitFor(`Watch ${id} to show a value`, async () => {
+    last = await getWatch(session, id);
+    assertStatus(last, 200, 'get watch');
+    if (last.body.observedValue !== null) return true;
+    await sleep(1500);
+    return false;
+  }, timeout);
+  return last.body;
+}
+
+const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
+export async function watchRow(id) {
+  const [row] = await sql(`select row_to_json(w) from watches w where id = ${literal(id)}`);
+  return row === undefined ? undefined : JSON.parse(row);
+}
+
+// The queue ------------------------------------------------------------------------------------
+
+const client = new SQSClient({
+  endpoint: 'http://127.0.0.1:4566',
+  region: 'us-east-1',
+  credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
+  // Queue URLs carry a public host name: keep calling the local address.
+  useQueueUrlAsEndpoint: false,
+  maxAttempts: 1,
+});
+export const closeQueueClient = () => client.destroy();
+const send = (command) => client.send(command, { abortSignal: AbortSignal.timeout(20_000) });
+
+export const queueUrl = async () => (await send(new GetQueueUrlCommand({ QueueName: QUEUE_NAME }))).QueueUrl;
+
+export async function queueCounts() {
+  const { Attributes } = await send(new GetQueueAttributesCommand({
+    QueueUrl: await queueUrl(),
+    AttributeNames: [
+      'ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible', 'ApproximateNumberOfMessagesDelayed',
+    ],
+  }));
+  return {
+    waiting: Number(Attributes.ApproximateNumberOfMessages),
+    inFlight: Number(Attributes.ApproximateNumberOfMessagesNotVisible),
+    delayed: Number(Attributes.ApproximateNumberOfMessagesDelayed),
+  };
+}
+const total = ({ waiting, inFlight, delayed }) => waiting + inFlight + delayed;
+
+// Waits until the queue holds no job, waiting or being handled, twice in a row.
+export async function waitForQueueEmpty(timeout = 90_000) {
+  let empty = 0;
+  await waitFor('the first-check queue to be empty', async () => {
+    empty = total(await queueCounts()) === 0 ? empty + 1 : 0;
+    if (empty < 2) await sleep(1000);
+    return empty >= 2;
+  }, timeout);
+}
+
+export async function queueAttributes() {
+  const { Attributes } = await send(new GetQueueAttributesCommand({ QueueUrl: await queueUrl(), AttributeNames: ['All'] }));
+  return Attributes;
+}
+
+// The bodies of the jobs on the queue, read without taking them. One receive only, because every
+// receive counts as a delivery, and a later ticket gives the queue a limit of deliveries.
+export async function peekJobBodies() {
+  const { Messages = [] } = await send(new ReceiveMessageCommand({
+    QueueUrl: await queueUrl(), MaxNumberOfMessages: 10, VisibilityTimeout: 0, WaitTimeSeconds: 1,
+  }));
+  return Messages.map((message) => message.Body);
+}
+
+export async function sendJob(watchId) {
+  await send(new SendMessageCommand({ QueueUrl: await queueUrl(), MessageBody: JSON.stringify({ watchId }) }));
+}
+
+// Signs in a new User of test mode.
+export const newSession = () => signIn();
