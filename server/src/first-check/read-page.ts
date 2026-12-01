@@ -1,3 +1,4 @@
+import type { FailureReason } from '../watches/failure-reason.js';
 import { textOfElement, type TextResult } from './page-text.js';
 
 // Reads the text of one element of a page. `problem` is free text for the logs.
@@ -17,6 +18,14 @@ function decode(bytes: ArrayBuffer, contentType: string | null): string {
   }
 }
 
+// The reason for an answer other than 2xx, or for a Cloudflare challenge, which comes with any status.
+function reasonOfAnswer(response: Response): FailureReason | undefined {
+  if (response.headers.get('cf-mitigated')?.toLowerCase() === 'challenge') return 'blocked';
+  if (response.status === 404 || response.status === 410) return 'page_gone';
+  if ([401, 403, 429].includes(response.status)) return 'blocked';
+  return response.ok ? undefined : 'unreachable';
+}
+
 // A plain request, following redirects. Any answer other than 2xx is a problem with the page.
 export const readPagePlain: ReadPage = async (address, selector) => {
   let page: string;
@@ -26,12 +35,14 @@ export const readPagePlain: ReadPage = async (address, selector) => {
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!response.ok) {
-      return { ok: false, problem: `the page answered ${response.status}` };
+    const reason = reasonOfAnswer(response);
+    if (reason) {
+      return { ok: false, reason, problem: `the page answered ${response.status}` };
     }
     page = decode(await response.arrayBuffer(), response.headers.get('content-type'));
   } catch (error) {
-    return { ok: false, problem: `the page could not be read: ${error instanceof Error ? error.message : error}` };
+    // Whatever the cause (DNS, refused connection, TLS, redirect loop, time limit), the page cannot be reached.
+    return { ok: false, reason: 'unreachable', problem: `the page could not be read: ${error instanceof Error ? error.message : error}` };
   }
   return textOfElement(page, selector);
 };
