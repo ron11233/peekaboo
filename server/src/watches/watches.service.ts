@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { FirstCheckQueue } from '../first-check/first-check-queue.js';
+import { CHECK_INTERVAL_MINUTES } from './check-interval.js';
 import { Watch } from './watch.entity.js';
 
 export interface NewWatch {
@@ -9,6 +10,10 @@ export interface NewWatch {
   selector: string;
   alternativeSelectors: string[];
 }
+
+export type ConfirmResult =
+  | { outcome: 'confirmed'; watch: { id: string; status: Watch['status']; observedValue: string | null } }
+  | { outcome: 'not-found' | 'broken' | 'no-value' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,4 +38,38 @@ export class WatchesService {
     if (!UUID.test(id)) return null;
     return this.watches.findOneBy({ id, userId });
   }
+
+  // Makes the observed value the Baseline and the Watch Active, with its first due time at a random
+  // point within the next Check interval. Confirming an Active Watch changes nothing. The time comes
+  // from the database, as the scheduler's does. One conditional update, so a double click or a retry
+  // cannot confirm twice.
+  async confirm(userId: string, id: string): Promise<ConfirmResult> {
+    if (!UUID.test(id)) return { outcome: 'not-found' };
+    const changed = await this.watches
+      .createQueryBuilder()
+      .update()
+      .set({
+        status: 'active',
+        baseline: () => 'observed_value',
+        confirmedAt: () => 'now()',
+        nextDueAt: () => 'now() + random() * make_interval(mins => :interval)',
+      })
+      .where(`id = :id AND user_id = :userId AND status = 'pending' AND observed_value IS NOT NULL`, {
+        id,
+        userId,
+        interval: CHECK_INTERVAL_MINUTES,
+      })
+      .returning(['id', 'status', 'observedValue'])
+      .execute();
+    if (changed.raw.length > 0) return { outcome: 'confirmed', watch: toConfirmed(changed.raw[0]) };
+
+    const watch = await this.watches.findOneBy({ id, userId });
+    if (!watch) return { outcome: 'not-found' };
+    if (watch.status === 'active') return { outcome: 'confirmed', watch: { id: watch.id, status: watch.status, observedValue: watch.observedValue } };
+    return { outcome: watch.status === 'broken' ? 'broken' : 'no-value' };
+  }
+}
+
+function toConfirmed(row: { id: string; status: Watch['status']; observed_value: string }) {
+  return { id: row.id, status: row.status, observedValue: row.observed_value };
 }

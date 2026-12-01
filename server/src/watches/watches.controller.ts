@@ -1,8 +1,10 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
+  HttpCode,
   NotFoundException,
   Param,
   Post,
@@ -57,5 +59,22 @@ export class WatchesController {
     const watch = await this.watches.find(request.userId, id);
     if (!watch) throw new NotFoundException();
     return { id: watch.id, status: watch.status, observedValue: watch.observedValue };
+  }
+
+  // Makes the observed value the Baseline. Confirming a Watch that is already Active answers 200 again.
+  @Post(':id/confirm')
+  @HttpCode(200)
+  async confirm(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
+    const result = await this.watches.confirm(request.userId, id);
+    switch (result.outcome) {
+      case 'confirmed':
+        return result.watch;
+      case 'broken':
+        throw new ConflictException('A Broken Watch cannot be confirmed');
+      case 'no-value':
+        throw new ConflictException('The Watch has no value to confirm yet');
+      default:
+        throw new NotFoundException();
+    }
   }
 }

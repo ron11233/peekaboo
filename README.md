@@ -80,17 +80,20 @@ Google is checked for real, so signing in locally needs your own [Google client 
 
 ## Watches
 
-A signed-in User creates a Watch and reads it back. Both routes need `Authorization: Bearer <access token>`.
+A signed-in User creates a Watch, reads it back and confirms its value. All routes need `Authorization: Bearer <access token>`.
 
 | Request | Body | Answer |
 |---|---|---|
 | `POST /watches` | `{ "pageAddress": "...", "selector": "...", "alternativeSelectors": ["...", ...] }` | 201 `{ "id": "<uuid>" }` |
 | `GET /watches/<id>` | none | 200 `{ "id": "<uuid>", "status": "pending", "observedValue": null }` |
+| `POST /watches/<id>/confirm` | none | 200 `{ "id": "<uuid>", "status": "active", "observedValue": "..." }` |
 
 - A new Watch is Pending, and `observedValue` is `null` until it has been read.
 - Once the Watch is saved, a job `{"watchId": "<uuid>"}` goes on the `first-check` queue. If that fails, the request gets 500 (after 5 seconds at most) and the Pending Watch stays.
 - The worker takes jobs one at a time and reads the page with a plain request: redirects are followed, it gives up after 30 seconds, and it sends a Chrome `User-Agent`. The selector must match exactly one element. Its text loses `script` and `style` content; `<br>` and block elements (such as `div`, `p`, `li` and table parts) become spaces, inline tags add none; all whitespace, including the non-breaking space, collapses to one space; and the result is trimmed. `observedValue` then shows it while the Watch is still Pending. The value is stored only if the Watch is still Pending and has none.
 - A problem with the page (no answer, a status other than 2xx, a selector that matches 0 or 2 or more elements or is invalid, no text) leaves `observedValue` `null`, and the job is dropped without a retry. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes.
+- Confirming makes the observed value the Baseline and the Watch Active. It also sets `confirmed_at` and a first due time (`next_due_at`) at a random point within the next 15 minutes, from database time, so that Watches confirmed together are not all due in the same minute. The interval is the constant `CHECK_INTERVAL_MINUTES` in `server/src/watches/check-interval.ts`. Nothing reads the due time yet.
+- Confirming is idempotent: an Active Watch answers 200 as it is, and its Baseline, `confirmed_at` and due time are not touched, so a double click or a retry is safe. A Pending Watch with no value yet gets 409 `The Watch has no value to confirm yet`, and a Broken Watch gets 409 `A Broken Watch cannot be confirmed`; neither changes. Another User's Watch, an unknown ID and an ID that is not a UUID get the 404 below. Get Watch does not show the Baseline or the due time.
 - `pageAddress` and `selector` must be non-empty text, and `alternativeSelectors` a list of non-empty text; the list may be empty. Otherwise 400, with a message that names the field. Extra fields are ignored. Only the shape is checked, not whether the address is allowed.
 - A missing or invalid access token gets 401. A User only sees their own Watches: another User's Watch, an unknown ID and an ID that is not a UUID all get the same 404.
 

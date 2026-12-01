@@ -46,6 +46,18 @@ export class Watch {
   @Column({ name: 'observed_value', type: 'text', nullable: true })
   observedValue!: string | null;
 
+  // The value the User confirmed. Null while the Watch is Pending.
+  @Column({ type: 'text', nullable: true })
+  baseline!: string | null;
+
+  // When the User confirmed the first Baseline. Null while the Watch is Pending.
+  @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
+  confirmedAt!: Date | null;
+
+  // When the next Check is due. Null while the Watch is Pending.
+  @Column({ name: 'next_due_at', type: 'timestamptz', nullable: true })
+  nextDueAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }
