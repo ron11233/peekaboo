@@ -207,6 +207,18 @@ test('[R1][R3][R16] a value that differs on both looks is read twice, about 3 s 
   assert.equal(await requestCount(same.page), 1, 'an equal value got a second look');
 });
 
+test('[R1][R3] a difference in case only counts as different: a second look, then a Change', async () => {
+  await fresh();
+  const { id, page } = await watchShowing('Price', 'price');
+  await sendPlainJob(await jobFor(id));
+  await requestSeen(page, 2);
+  await checksAfter(id, 1);
+  await waitForPlainQueueEmpty();
+  assert.deepEqual(results(await checksOf(id)), [['changed', 'Price']]);
+  assert.deepEqual(pairs(await changesOf(id)), [['price', 'Price']]);
+  assert.deepEqual(await valuesOfWatch(id), { baseline: 'Price', observed: 'Price' });
+});
+
 test('[R4] a value back at the Baseline on the second look records one "unchanged" Check and changes nothing else', async () => {
   await fresh();
   const { id, page } = await watchShowing('glitch', 'steady');
