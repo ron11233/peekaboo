@@ -85,16 +85,34 @@ A signed-in User creates a Watch, reads it back and confirms its value. All rout
 | Request | Body | Answer |
 |---|---|---|
 | `POST /watches` | `{ "pageAddress": "...", "selector": "...", "alternativeSelectors": ["...", ...] }` | 201 `{ "id": "<uuid>" }` |
-| `GET /watches/<id>` | none | 200 `{ "id": "<uuid>", "status": "pending", "observedValue": null }` |
-| `POST /watches/<id>/confirm` | none | 200 `{ "id": "<uuid>", "status": "active", "observedValue": "..." }` |
+| `GET /watches/<id>` | none | 200 `{ "id": "<uuid>", "status": "pending", "observedValue": null, "failureReason": null }` |
+| `POST /watches/<id>/confirm` | none | 200 `{ "id": "<uuid>", "status": "active", "observedValue": "...", "failureReason": null }` |
 
 - A new Watch is Pending, and `observedValue` is `null` until it has been read.
-- Once the Watch is saved, a job `{"watchId": "<uuid>"}` goes on the `first-check` queue. If that fails, the request gets 500 (after 5 seconds at most) and the Pending Watch stays.
+- Once the Watch is saved, a job `{"watchId": "<uuid>"}` goes on the `first-check` queue. If that fails, the Watch is removed again and the request gets 500 `reason: "first_check_not_queued"` (after 5 seconds at most). If the removal fails too, the answer is the same, the Pending Watch is logged and stays.
 - The worker takes jobs one at a time and reads the page with a plain request: redirects are followed, it gives up after 30 seconds, and it sends a Chrome `User-Agent`. The selector must match exactly one element. Its text loses `script` and `style` content; `<br>` and block elements (such as `div`, `p`, `li` and table parts) become spaces, inline tags add none; all whitespace, including the non-breaking space, collapses to one space; and the result is trimmed. `observedValue` then shows it while the Watch is still Pending. The value is stored only if the Watch is still Pending and has none.
-- A problem with the page (no answer, a status other than 2xx, a selector that matches 0 or 2 or more elements or is invalid, no text) leaves `observedValue` `null`, and the job is dropped without a retry. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes.
+- A problem with the page leaves `observedValue` `null`, stores a `failureReason` (below) and drops the job without a retry; the Watch stays Pending. The free-text problem is logged. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes.
+- `failureReason` is `null` unless the first Check could not read a value. The first result wins, a value or a reason: once one is stored, a later job changes nothing.
+
+  | `failureReason` | When |
+  |---|---|
+  | `blocked` | status 401, 403 or 429, or the header `cf-mitigated: challenge` on any status (checked first) |
+  | `page_gone` | status 404 or 410 |
+  | `unreachable` | any other status that is not 2xx, no answer (unknown host, refused connection, TLS error, redirect loop, 30-second limit) |
+  | `element_not_found` | the selector matches 0 or 2 or more elements, or the text is empty after cleaning |
+  | `value_too_long` | the text is over 2,000 characters after cleaning (counted in Unicode characters) |
+
 - Confirming makes the observed value the Baseline and the Watch Active. It also sets `confirmed_at` and a first due time (`next_due_at`) at a random point within the next 15 minutes, from database time, so that Watches confirmed together are not all due in the same minute. The interval is the constant `CHECK_INTERVAL_MINUTES` in `server/src/watches/check-interval.ts`. Nothing reads the due time yet.
 - Confirming is idempotent: an Active Watch answers 200 as it is, and its Baseline, `confirmed_at` and due time are not touched, so a double click or a retry is safe. A Pending Watch with no value yet gets 409 `The Watch has no value to confirm yet`, and a Broken Watch gets 409 `A Broken Watch cannot be confirmed`; neither changes. Another User's Watch, an unknown ID and an ID that is not a UUID get the 404 below. Get Watch does not show the Baseline or the due time.
-- `pageAddress` and `selector` must be non-empty text, and `alternativeSelectors` a list of non-empty text; the list may be empty. Otherwise 400, with a message that names the field. Extra fields are ignored. Only the shape is checked, not whether the address is allowed.
+- Create Watch refuses with a fixed `reason` next to a `message`, and creates nothing:
+
+  | Status | `reason` | When |
+  |---|---|---|
+  | 400 | `invalid_input` | `pageAddress` and `selector` are not non-empty text, or `alternativeSelectors` is not a list of non-empty text (the message names the field); the address is not a web address the URL parser accepts; the selector is not valid CSS. Extra fields are ignored |
+  | 422 | `address_not_allowed` | the scheme is not `http` or `https` (any letter case), or the address has a user name or password |
+  | 500 | `first_check_not_queued` | the first Check could not be queued |
+
+  The address is stored exactly as sent. A body that is not valid JSON gets a 400 with a message only.
 - A missing or invalid access token gets 401. A User only sees their own Watches: another User's Watch, an unknown ID and an ID that is not a UUID all get the same 404.
 
 ## Settings

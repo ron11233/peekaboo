@@ -17,7 +17,7 @@ function watchIdOf(body: string): string | undefined {
 
 // Handles one first-check job. Kept apart from the polling loop, so that something else (a
 // Lambda, later) can call it. Returns when the job is done and can be deleted: even when the page
-// gave no value, because that is not retried. Throws on our own errors, so that the job stays on
+// gave no value, because that is not retried: the reason is stored instead. Throws on our own errors, so that the job stays on
 // the queue and comes back.
 @Injectable()
 export class FirstCheckService {
@@ -32,20 +32,29 @@ export class FirstCheckService {
       return;
     }
     const watch = await this.watches.findOneBy({ id: watchId });
-    if (!watch || watch.status !== 'pending' || watch.observedValue !== null) {
+    if (!watch || watch.status !== 'pending' || watch.observedValue !== null || watch.failureReason !== null) {
       return;
     }
     const page = await readPagePlain(watch.pageAddress, watch.selector);
     if (!page.ok) {
-      this.logger.warn(`First check of Watch ${watchId} gave no value: ${page.problem}`);
+      this.logger.warn(`First check of Watch ${watchId} gave no value (${page.reason}): ${page.problem}`);
+      await this.storeFirstResult(watchId, { failureReason: page.reason });
       return;
     }
-    // The Watch may have changed while the page was read, so the update checks it again.
+    await this.storeFirstResult(watchId, { observedValue: page.text });
+  }
+
+  // The first result wins, value or reason. The Watch may have changed while the page was read, so
+  // the update checks it again.
+  private async storeFirstResult(id: string, result: Partial<Pick<Watch, 'observedValue' | 'failureReason'>>) {
     await this.watches
       .createQueryBuilder()
       .update()
-      .set({ observedValue: page.text })
-      .where('id = :id AND status = :status AND observed_value IS NULL', { id: watchId, status: 'pending' })
+      .set(result)
+      .where('id = :id AND status = :status AND observed_value IS NULL AND failure_reason IS NULL', {
+        id,
+        status: 'pending',
+      })
       .execute();
   }
 }

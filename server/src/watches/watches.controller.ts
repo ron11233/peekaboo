@@ -9,9 +9,11 @@ import {
   Param,
   Post,
   Req,
+  UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard.js';
+import { isValidSelector } from '../first-check/page-text.js';
 import { type NewWatch, WatchesService } from './watches.service.js';
 
 // PostgreSQL cannot store a NUL character in text, so it is refused here instead of failing later.
@@ -19,15 +21,34 @@ function isText(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && !value.includes('\0');
 }
 
+// Every refusal of Create Watch carries a fixed code next to its message.
+const invalidInput = (message: string) => new BadRequestException({ reason: 'invalid_input', message });
+const notAllowed = (message: string) => new UnprocessableEntityException({ reason: 'address_not_allowed', message });
+
 function textField(body: Record<string, unknown>, name: string): string {
   const value = body[name];
   if (!isText(value)) {
-    throw new BadRequestException(`${name} must be non-empty text`);
+    throw invalidInput(`${name} must be non-empty text`);
   }
   return value;
 }
 
-// Only the shape is checked. Address rules come with a later ticket.
+// The address is stored as sent: it is only parsed here, to refuse what the worker must not read.
+function checkAddress(address: string) {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    throw invalidInput('pageAddress must be a web address');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw notAllowed('pageAddress must start with http:// or https://');
+  }
+  if (url.username || url.password) {
+    throw notAllowed('pageAddress must not contain a user name or password');
+  }
+}
+
 function readNewWatch(body: unknown): NewWatch {
   const fields = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const alternatives = fields.alternativeSelectors;
@@ -35,13 +56,13 @@ function readNewWatch(body: unknown): NewWatch {
     !Array.isArray(alternatives) ||
     !alternatives.every(isText)
   ) {
-    throw new BadRequestException('alternativeSelectors must be a list of non-empty text');
+    throw invalidInput('alternativeSelectors must be a list of non-empty text');
   }
-  return {
-    pageAddress: textField(fields, 'pageAddress'),
-    selector: textField(fields, 'selector'),
-    alternativeSelectors: alternatives as string[],
-  };
+  const pageAddress = textField(fields, 'pageAddress');
+  const selector = textField(fields, 'selector');
+  checkAddress(pageAddress);
+  if (!isValidSelector(selector)) throw invalidInput('selector is not a valid CSS selector');
+  return { pageAddress, selector, alternativeSelectors: alternatives as string[] };
 }
 
 @Controller('watches')
@@ -58,7 +79,12 @@ export class WatchesController {
   async get(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
     const watch = await this.watches.find(request.userId, id);
     if (!watch) throw new NotFoundException();
-    return { id: watch.id, status: watch.status, observedValue: watch.observedValue };
+    return {
+      id: watch.id,
+      status: watch.status,
+      observedValue: watch.observedValue,
+      failureReason: watch.failureReason,
+    };
   }
 
   // Makes the observed value the Baseline. Confirming a Watch that is already Active answers 200 again.

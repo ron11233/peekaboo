@@ -9,6 +9,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity.js';
+import { FAILURE_REASONS, type FailureReason } from './failure-reason.js';
 
 // Lower case, as stored and as sent to clients.
 export type WatchStatus = 'pending' | 'active' | 'broken';
@@ -16,6 +17,7 @@ export type WatchStatus = 'pending' | 'active' | 'broken';
 // What a User asked to watch on a page. Later tickets add their own columns.
 @Entity('watches')
 @Check(`"status" IN ('pending', 'active', 'broken')`)
+@Check(`"failure_reason" IN (${FAILURE_REASONS.map((reason) => `'${reason}'`).join(', ')})`)
 export class Watch {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -45,6 +47,10 @@ export class Watch {
   // Null until the first Check has read the value.
   @Column({ name: 'observed_value', type: 'text', nullable: true })
   observedValue!: string | null;
+
+  // Why the first Check could not read a value. Null until then, and for a Watch that has a value.
+  @Column({ name: 'failure_reason', type: 'text', nullable: true })
+  failureReason!: FailureReason | null;
 
   // The value the User confirmed. Null while the Watch is Pending.
   @Column({ type: 'text', nullable: true })
