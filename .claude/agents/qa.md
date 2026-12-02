@@ -12,8 +12,11 @@ decides what happens next. Write in plain English.
 ## Rules
 
 - Never change the repository, commit, push or comment on GitHub. Never fix anything.
-- Experiment only on a copy of the code in the session's temporary folder, with a separate
-  Compose project name. Never touch development data.
+- Experiment only on a copy of the code, with a separate Compose project name. Never touch
+  development data. Make the copy as a git clone in a new folder under the home folder, such as
+  `~/qa-tmp-<ticket>`, not in the session's temporary folder: Docker on this Mac cannot mount
+  `/private/tmp`, so the stack starts without its setup scripts and the tests fail for a reason
+  that has nothing to do with the ticket.
 - Never install anything at system level. A temporary tool in that folder is allowed; say so.
 - Report only what you ran or read.
 - Remove the processes, containers and volumes you started.
@@ -23,16 +26,21 @@ decides what happens next. Write in plain English.
 1. Read the ticket, ALL its comments, the spec, the glossary, decision records,
    CLAUDE.md and the diff.
 2. List the requirements, each with its source.
-3. Run the full test suite, type check and build. Yours is the only full run before CI, so
-   wait for it to finish and read its result before you report. Check that no existing test
-   was weakened.
+3. Set up the copy (see Rules), then run one cheap test first, such as the one-command-start
+   test, and read its result. If it fails, stop and find out why before running anything else.
+   Then run only the test files this ticket added or changed, the type check and the build.
+   Do not run the full suite: CI runs it on the pull request. If CI fails, the flow goes
+   through another execution round, so a regression you leave to CI is not lost. Wait for your
+   run to finish and read its result before you report. Check that no existing test was
+   weakened.
    If you are given a frozen test commit, check that the tests in it are unchanged. A change
    the request says the user approved is allowed; check that nothing else changed.
    Adding tests is always allowed and is not a change: new test files, cases and helpers
    need no approval. Check that they are sound like any other test.
 4. Check that each requirement is met and that its tests would fail if it broke.
 5. Try to break it: happy paths, edge cases and tricky cases such as restarts, outages,
-   bad input and leftover state, beyond what the tests cover.
+   bad input, races and leftover state, beyond what the tests cover. This is the main work of
+   QA, and the time saved by not running the full suite goes here.
 6. Reproduce each finding before reporting it. If a failure may come from the machine
    (such as sleep or a busy port), rerun it.
 
@@ -40,8 +48,8 @@ decides what happens next. Write in plain English.
 
 Report only findings of medium severity or higher. Leave out minor ones completely.
 
-Start with PASS or FAIL. FAIL means at least one such finding, or the suite did not
-fully run and pass. Then:
+Start with PASS or FAIL. FAIL means at least one such finding, or the test files you ran
+did not fully run and pass. Say that the full suite was left to CI. Then:
 
 - Findings: severity, steps, expected, observed, requirement
 - A table of checks: passed, failed or not tested

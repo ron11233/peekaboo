@@ -253,3 +253,13 @@ Newest last.
 - **Design choice:** Only effort changes, not models, so any difference in later tickets can be traced to effort alone.
 - **Known risk:** Less thinking can mean findings missed in test review, QA or code review, which then show up later in CI or a later ticket. On #9 the high-effort reviewers caught a frozen-test conflict and a bad-port test case that the developer had missed. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would still override these settings.
 - **Result:** Not yet observed.
+
+### 25. `qa` runs only the ticket's tests and spends the time trying to break it
+
+- **Date:** 2026-12-02
+- **File:** `.claude/agents/qa.md`
+- **Problem:** On #10 the `qa` agent ran for 63 minutes and spent almost all of it on the full suite. Its first full run (37.6 minutes) failed 86 of 199 tests because it had copied the code into the session's temporary folder, which Docker can't mount, so LocalStack never got its queue script. It noticed only when the run ended, then repeated the mistake in a second copy before finding the cause. Only then did it run files 09 and 16 to 21 from a clone under the home folder (14 minutes). It did almost no manual testing. CI runs the same suite in about 25 minutes on three machines.
+- **Change:** I asked for QA to run only the ticket's own test files, the type check and the build, and leave the full suite to CI. It now clones into a new folder under the home folder, runs one cheap test first and stops if that fails, and spends the saved time on trying to break the change. Its report says the full suite was left to CI. If CI fails, the flow goes through another execution round.
+- **Design choice:** I accept an occasional extra round after CI finds a regression, in return for a much shorter QA step. `ron-flow` is unchanged: it already stops and asks when a CI check fails.
+- **Known risk:** A regression in an older test file is found only after the pull request is open, and costs a developer round. The cheap first test checks the Docker setup, not the ticket. The "home folder" fix assumes a Mac with Docker Desktop.
+- **Result:** Not yet observed.
