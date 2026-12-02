@@ -1,8 +1,10 @@
-import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { FirstCheckQueue } from '../first-check/first-check-queue.js';
 import { CHECK_INTERVAL_MINUTES } from './check-interval.js';
+import { CREATION_WINDOW_MINUTES, MAX_COUNTING_WATCHES, MAX_CREATIONS_PER_WINDOW } from './creation-limits.js';
+import { WatchCreation } from './watch-creation.entity.js';
 import { Watch } from './watch.entity.js';
 
 type WatchView = Pick<Watch, 'id' | 'status' | 'observedValue' | 'failureReason'>;
@@ -17,6 +19,9 @@ export type ConfirmResult =
   | { outcome: 'confirmed'; watch: WatchView }
   | { outcome: 'not-found' | 'broken' | 'no-value' };
 
+const refusal = (reason: string, message: string) =>
+  new HttpException({ reason, message }, HttpStatus.TOO_MANY_REQUESTS);
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
@@ -26,10 +31,37 @@ export class WatchesService {
   constructor(
     @InjectRepository(Watch) private readonly watches: Repository<Watch>,
     private readonly firstCheckQueue: FirstCheckQueue,
+    private readonly dataSource: DataSource,
   ) {}
 
+  // Checks the limits and inserts the Watch and its log row in one transaction. The User's row is
+  // locked, so that simultaneous requests of one User are checked one after the other.
+  private createWithinLimits(userId: string, input: NewWatch): Promise<string> {
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+      await manager.query(
+        `DELETE FROM watch_creations WHERE user_id = $1 AND created_at <= now() - make_interval(mins => $2)`,
+        [userId, CREATION_WINDOW_MINUTES],
+      );
+      const [{ recent }] = await manager.query(`SELECT count(*)::int AS recent FROM watch_creations WHERE user_id = $1`, [userId]);
+      if (recent >= MAX_CREATIONS_PER_WINDOW) {
+        throw refusal('creation_rate_limited', `You can create at most ${MAX_CREATIONS_PER_WINDOW} Watches per hour. Try again later.`);
+      }
+      const [{ counting }] = await manager.query(
+        `SELECT count(*)::int AS counting FROM watches WHERE user_id = $1 AND status IN ('pending', 'active')`,
+        [userId],
+      );
+      if (counting >= MAX_COUNTING_WATCHES) {
+        throw refusal('watch_limit_reached', `You can have at most ${MAX_COUNTING_WATCHES} Pending or Active Watches. Delete one first.`);
+      }
+      const { id } = await manager.save(manager.create(Watch, { ...input, userId }));
+      await manager.insert(WatchCreation, { userId, watchId: id });
+      return id;
+    });
+  }
+
   async create(userId: string, input: NewWatch): Promise<{ id: string }> {
-    const { id } = await this.watches.save(this.watches.create({ ...input, userId }));
+    const id = await this.createWithinLimits(userId, input);
     // Only after the Watch is saved, so that the worker always finds it. Without a first Check the
     // Watch could never get a value or a reason, so it is removed and the User creates it again. A send
     // that timed out may still have arrived: the worker drops a job of a Watch that is gone.
@@ -38,7 +70,11 @@ export class WatchesService {
     } catch (error) {
       this.logger.error(`Could not queue the first Check of Watch ${id}: ${error instanceof Error ? error.message : error}`);
       try {
-        await this.watches.delete({ id });
+        // The failed attempt is not charged: the log row goes with the Watch.
+        await this.dataSource.transaction(async (manager) => {
+          await manager.delete(WatchCreation, { watchId: id });
+          await manager.delete(Watch, { id });
+        });
       } catch (deleteError) {
         // The answer is the same; the clean-up of old Pending Watches removes it later.
         this.logger.error(`Could not remove Watch ${id}, it stays Pending: ${deleteError instanceof Error ? deleteError.message : deleteError}`);
