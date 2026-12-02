@@ -175,5 +175,5 @@ export async function lockWatch(id, seconds) {
   ]), { timeout: 120_000 });
   await waitFor('the lock to be held', async () =>
     Number((await sql(`select count(*) from pg_stat_activity where wait_event = 'PgSleep' and query like '%${marker}%' and pid <> pg_backend_pid()`))[0]) > 0, 30_000);
-  return finished;
+  return { finished };
 }

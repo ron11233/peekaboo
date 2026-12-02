@@ -129,7 +129,7 @@ test('[R3] a row locked by another transaction is skipped and the rest are sent;
   const locked = await insertWatch({ address: 'http://fake-shop:8080/locked' });
   const free = [await insertWatch(), await insertWatch()];
   const lockedDue = await dueText(locked);
-  const finished = await lockWatch(locked, 20);
+  const { finished } = await lockWatch(locked, 20);
   await runSchedulerOk();
   const jobs = jobsOf(await takeJobs());
   assert.deepEqual(new Set(jobs.map((job) => job.watchId)), new Set(free), 'the free Watches were not all sent, or the locked one was');
