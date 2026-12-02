@@ -58,6 +58,17 @@ export class WatchesService {
     return this.watches.findOneBy({ id, userId });
   }
 
+  list(userId: string): Promise<Watch[]> {
+    return this.watches.find({ where: { userId }, order: { createdAt: 'DESC' } });
+  }
+
+  // One statement, so a repeat or a race deletes at most once. True if a row was deleted.
+  async remove(userId: string, id: string): Promise<boolean> {
+    if (!UUID.test(id)) return false;
+    const result = await this.watches.delete({ id, userId });
+    return (result.affected ?? 0) > 0;
+  }
+
   // Makes the observed value the Baseline and the Watch Active, with its first due time at a random
   // point within the next Check interval. Confirming an Active Watch changes nothing. The time comes
   // from the database, as the scheduler's does. One conditional update, so a double click or a retry
