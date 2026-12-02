@@ -225,7 +225,10 @@ test('[R6] a page equal to the Baseline records one "unchanged" Check with the j
   await fresh();
   await busy();
   const { id } = await watchOnPage('<p>Price: <span id="t">  19.99 \n  EUR </span></p>', '19.99 EUR');
-  const watchBefore = (await sql(`select row_to_json(w) from watches w where ${idOf(id)}`))[0];
+  // Only what this ticket protects: later tickets add fields that a Check updates.
+  const protectedFields = async () =>
+    (await sql(`select status, baseline, next_due_at from watches where ${idOf(id)}`))[0];
+  const watchBefore = await protectedFields();
   const job = await jobFor(id);
   await sendPlainJob(job);
   const [check] = await checkRows(id);
@@ -234,7 +237,7 @@ test('[R6] a page equal to the Baseline records one "unchanged" Check with the j
   assert.equal(check.result, 'unchanged');
   assert.equal(check.value, '19.99 EUR');
   assert.ok(await sameInstant(check.due_at, job.dueAt), `due_at ${check.due_at} is not ${job.dueAt}`);
-  assert.equal((await sql(`select row_to_json(w) from watches w where ${idOf(id)}`))[0], watchBefore, 'the Watch changed');
+  assert.equal(await protectedFields(), watchBefore, 'the status, Baseline or due time changed');
 });
 
 test('[R7] a job for a Watch that is gone, Pending or Broken records nothing and is deleted', async () => {
@@ -251,17 +254,20 @@ test('[R7] a job for a Watch that is gone, Pending or Broken records nothing and
   );
 });
 
-test('[R9] an unreadable page and a value that differs from the Baseline record no Check, and their jobs are deleted', async () => {
+test('[R9] an unreadable page records no Check, and its job is deleted', async () => {
   await fresh();
   await busy();
   const missing = await watchOnPage('<p>no such element</p>', 'x');
   const gonePage = await insertWatch({ address: 'http://fake-shop:8080/never-set', baseline: 'x' });
+  await assertNothingRecorded(await Promise.all([missing.id, gonePage].map(jobFor)), [missing.id, gonePage]);
+});
+
+test('[R9] a value that differs from the Baseline records no Check, and its job is deleted', async () => {
+  await fresh();
+  await busy();
   const differs = await watchOnPage('<span id="t">new value</span>', 'old value');
   const differsCase = await watchOnPage('<span id="t">Price</span>', 'price');
-  await assertNothingRecorded(
-    await Promise.all([missing.id, gonePage, differs.id, differsCase.id].map(jobFor)),
-    [missing.id, gonePage, differs.id, differsCase.id],
-  );
+  await assertNothingRecorded(await Promise.all([differs.id, differsCase.id].map(jobFor)), [differs.id, differsCase.id]);
 });
 
 test('[R10] the same job delivered twice leaves one Check', async () => {
@@ -305,6 +311,7 @@ const BAD_SETTINGS = [['missing', null], ['not an address', 'not a queue address
 for (const [name, value] of BAD_SETTINGS) {
   test(`[R12] a run of the scheduler fails and names PLAIN_CHECK_QUEUE_URL when it is ${name}, and moves nothing`, async () => {
     await fresh();
+    await busy();
     const { id } = await watchOnPage('<span id="t">kept</span>', 'kept');
     const original = await next(id);
     const result = await withSettings('scheduler', { PLAIN_CHECK_QUEUE_URL: value }, (files) => runScheduler(withShop(files)));
