@@ -80,14 +80,13 @@ export class WatchesController {
   @Get()
   async list(@Req() request: AuthenticatedRequest) {
     const watches = await this.watches.list(request.userId);
-    // lastChange stays null until Changes exist (#13).
     return watches.map((watch) => ({
       id: watch.id,
       pageAddress: watch.pageAddress,
       status: watch.status,
       observedValue: watch.observedValue,
       failureReason: watch.failureReason,
-      lastChange: null,
+      lastChange: watch.lastChange,
     }));
   }
 

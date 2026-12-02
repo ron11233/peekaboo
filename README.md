@@ -67,9 +67,22 @@ The worker is a second container from the same image as the API, with no port. I
 Two more containers from the same image, with no port: `scheduler` and `check-worker`. The start command runs both.
 
 - The `scheduler` wakes at the start of each minute and calls `SchedulerService.runOnce`. A run claims the current calendar minute in the one-row table `scheduler_runs` (database time), so only one run per minute proceeds. It then sends a job `{"watchId","dueAt"}` to the `plain-check` queue for each Active Watch whose `next_due_at` has passed, oldest first, in batches of 10 (rows locked by someone else are skipped). Only for a job that was sent, `next_due_at` moves to the due time plus 15 minutes, or to the first slot of that 15-minute grid after now. A Watch whose job could not be sent waits for the next minute, and a whole batch failing stops the run. On SIGTERM it finishes the current batch and exits.
-- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged` (a second job for the same Watch and due time adds nothing). If the Watch is gone or not Active, the page cannot be read, or the text differs from the Baseline, nothing is recorded and the job is deleted; for now these cases are only logged.
+- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged` (a second job for the same Watch and due time adds nothing). If the text differs, it takes a [second look](#second-look) first. If the Watch is gone or not Active, or the page cannot be read, nothing is recorded and the job is deleted; an unreadable page is only logged for now. A job with an invalid field is dropped with a warning.
 - Run one scheduler run on demand, as the tests do: `docker compose run --rm scheduler npm run scheduler:once`. To make a Watch due, set its `next_due_at` in the past with SQL. To allow another run in the same minute, clear the record: `update scheduler_runs set last_minute = '2000-01-01'`.
 - Unlike the API and the worker, these two run without a file watcher, so that they exit with an error when a setting is wrong; a changed file in `server/src` restarts them. See the logs with `docker compose logs scheduler check-worker`.
+
+## Second look
+
+A value that differs from the Baseline is read once more before it counts. The check worker records nothing yet: it puts the job `{"watchId","dueAt","secondLook":true}` back on the `plain-check` queue with a delay, deletes the first job and takes other work meanwhile. Under a backlog the second look can come later than the delay.
+
+The second job reads the page again, and only this value is compared with the Baseline. With the Watch locked, and only if it is still Active:
+
+- equal to the Baseline: one Check `unchanged`;
+- different (also a third value, or a difference in letter case only): one Check `changed`, a row in `changes` (old value, new value, time), and the new value becomes the Baseline and the observed value. All are saved together, and only if this due time had no Check yet, so a job delivered twice changes nothing.
+
+If the page cannot be read on the second look, nothing is recorded and the next Check is the next scheduled one. No Alert is created yet.
+
+`SECOND_LOOK_DELAY_SECONDS` sets the delay of the check worker: whole seconds from 0 to 900, 10 if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it, so locally it is 10; to try another value, add it to the `environment` of `check-worker`. The tests stop the stack's check worker and start their own with the delay they need.
 
 ## Sign-in
 
@@ -125,7 +138,7 @@ A signed-in User creates a Watch, reads it back, confirms its value, lists their
   | 500 | `first_check_not_queued` | the first Check could not be queued |
 
   The address is stored exactly as sent. A body that is not valid JSON gets a 400 with a message only.
-- The list holds only the User's own Watches (any status, no selector), with no paging; `lastChange` is always `null` until Changes exist. Delete removes the Watch row at once, whatever its status, and a Pending Watch's queued first Check then finds nothing. A repeated Delete gets the 404 below, which means "already gone". Later tables that point to a Watch must use `ON DELETE CASCADE`.
+- The list holds only the User's own Watches (any status, no selector), with no paging; `lastChange` is the newest Change, `{ "oldValue": "...", "newValue": "...", "at": "<ISO time>" }`, or `null` if there is none, and `observedValue` is then the new value. Get Watch does not show it. Delete removes the Watch row at once, whatever its status, and a Pending Watch's queued first Check then finds nothing. A repeated Delete gets the 404 below, which means "already gone". Later tables that point to a Watch must use `ON DELETE CASCADE`.
 - A missing or invalid access token gets 401. A User only sees their own Watches: another User's Watch, an unknown ID and an ID that is not a UUID all get the same 404.
 
 ## Settings
@@ -151,7 +164,7 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, and the migration step only the database settings.
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look).
 
 `FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` of the queue of scheduled Checks. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 

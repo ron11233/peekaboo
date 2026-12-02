@@ -141,7 +141,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 ### Processing a Check
 - Drop the job if the Watch is gone or not Active. Skip it if its due time is more than one interval old (threshold proposed).
 - Read the element. The selector must match exactly one element.
-- If the text differs from the Baseline, wait 10 seconds and load again.
+- If the text differs from the Baseline, load again 10 seconds later. This second look is a delayed job on the queue, so no worker waits; under a backlog it can come later.
 - In one transaction: lock the Watch, ignore the job unless it is newer than the last one used, record the Check, apply the result. The job is deleted from the queue afterwards.
 - Different on both looks: record a Change with the latest value, update the Baseline, create an Alert.
 - Equal to the Baseline on either look: reset the failure count and change nothing else.

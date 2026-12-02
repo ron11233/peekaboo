@@ -15,6 +15,12 @@ export interface NewWatch {
   alternativeSelectors: string[];
 }
 
+export interface LastChange {
+  oldValue: string;
+  newValue: string;
+  at: Date;
+}
+
 export type ConfirmResult =
   | { outcome: 'confirmed'; watch: WatchView }
   | { outcome: 'not-found' | 'broken' | 'no-value' };
@@ -94,8 +100,17 @@ export class WatchesService {
     return this.watches.findOneBy({ id, userId });
   }
 
-  list(userId: string): Promise<Watch[]> {
-    return this.watches.find({ where: { userId }, order: { createdAt: 'DESC' } });
+  // The User's Watches, newest first, each with its newest Change. One query for all the Changes.
+  async list(userId: string): Promise<(Watch & { lastChange: LastChange | null })[]> {
+    const watches = await this.watches.find({ where: { userId }, order: { createdAt: 'DESC' } });
+    const changes: (LastChange & { watchId: string })[] = await this.dataSource.query(
+      `SELECT DISTINCT ON (watch_id) watch_id AS "watchId", old_value AS "oldValue", new_value AS "newValue",
+         created_at AS "at"
+       FROM changes WHERE watch_id = ANY($1::uuid[]) ORDER BY watch_id, created_at DESC`,
+      [watches.map((watch) => watch.id)],
+    );
+    const lastChanges = new Map(changes.map(({ watchId, ...change }) => [watchId, change]));
+    return watches.map((watch) => Object.assign(watch, { lastChange: lastChanges.get(watch.id) ?? null }));
   }
 
   // One statement, so a repeat or a race deletes at most once. True if a row was deleted.
