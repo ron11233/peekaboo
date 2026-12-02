@@ -243,3 +243,13 @@ Newest last.
 - **Design choice:** Merging stays with me, so a pull request is the last thing the flow does on its own. A result report that calls the change unsafe still stops the flow before pushing, like a failed phase.
 - **Known risk:** A concern in the result report that isn't phrased as "unsafe" no longer stops the push; I only see it next to the link. Waiting for CI keeps the session busy for as long as the slowest CI group runs (about 25 minutes on #8).
 - **Result:** Not yet observed.
+
+### 24. `developer`, `qa` and `reviewer` drop to medium effort
+
+- **Date:** 2026-12-02
+- **Files:** `.claude/agents/developer.md`, `.claude/agents/qa.md`, `.claude/agents/reviewer.md`
+- **Problem:** After #9, which ran the three subagents at high effort (entry 21), I asked for every subagent at high effort to run at medium. I gave no reason when I asked.
+- **Change:** `developer`, `qa` and `reviewer` go from `effort: high` to `effort: medium`. Models are unchanged: `reviewer` on Opus, `developer` and `qa` on Sonnet. `change-review` stays at low.
+- **Design choice:** Only effort changes, not models, so any difference in later tickets can be traced to effort alone.
+- **Known risk:** Less thinking can mean findings missed in test review, QA or code review, which then show up later in CI or a later ticket. On #9 the high-effort reviewers caught a frozen-test conflict and a bad-port test case that the developer had missed. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would still override these settings.
+- **Result:** Not yet observed.
