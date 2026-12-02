@@ -56,11 +56,20 @@ Without a valid token the start command stops, and the `localstack` log says `Li
 
 ## Local queue
 
-The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the queue `first-check` (a job that was taken and not deleted comes back after 2 minutes). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
+The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the queues `first-check` and `plain-check` (a job that was taken and not deleted comes back after 2 minutes). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
 
 ## Worker
 
 The worker is a second container from the same image as the API, with no port. It runs `npm run start:worker:dev` (with watch, like the API); `server/src/worker.ts` is its entry point. On SIGTERM it finishes the job it is handling and exits. See the log with `docker compose logs worker`. "Handle one job" is `FirstCheckService.handle`, apart from the polling loop.
+
+## Scheduler and check worker
+
+Two more containers from the same image, with no port: `scheduler` and `check-worker`. The start command runs both.
+
+- The `scheduler` wakes at the start of each minute and calls `SchedulerService.runOnce`. A run claims the current calendar minute in the one-row table `scheduler_runs` (database time), so only one run per minute proceeds. It then sends a job `{"watchId","dueAt"}` to the `plain-check` queue for each Active Watch whose `next_due_at` has passed, oldest first, in batches of 10 (rows locked by someone else are skipped). Only for a job that was sent, `next_due_at` moves to the due time plus 15 minutes, or to the first slot of that 15-minute grid after now. A Watch whose job could not be sent waits for the next minute, and a whole batch failing stops the run. On SIGTERM it finishes the current batch and exits.
+- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged` (a second job for the same Watch and due time adds nothing). If the Watch is gone or not Active, the page cannot be read, or the text differs from the Baseline, nothing is recorded and the job is deleted; for now these cases are only logged.
+- Run one scheduler run on demand, as the tests do: `docker compose run --rm scheduler npm run scheduler:once`. To make a Watch due, set its `next_due_at` in the past with SQL. To allow another run in the same minute, clear the record: `update scheduler_runs set last_minute = '2000-01-01'`.
+- Unlike the API and the worker, these two run without a file watcher, so that they exit with an error when a setting is wrong; a changed file in `server/src` restarts them. See the logs with `docker compose logs scheduler check-worker`.
 
 ## Sign-in
 
@@ -142,9 +151,9 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, and the migration step only the database settings.
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, and the migration step only the database settings.
 
-`FIRST_CHECK_QUEUE_URL` is the address of the first Check queue. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+`FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` of the queue of scheduled Checks. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 ### Test mode
 

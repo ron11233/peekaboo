@@ -16,6 +16,8 @@ export type WatchStatus = 'pending' | 'active' | 'broken';
 
 // What a User asked to watch on a page. Later tickets add their own columns.
 @Entity('watches')
+// The scheduler looks for due Active Watches.
+@Index('IDX_watches_active_due', ['nextDueAt'], { where: `"status" = 'active'` })
 @Check(`"status" IN ('pending', 'active', 'broken')`)
 @Check(`"failure_reason" IN (${FAILURE_REASONS.map((reason) => `'${reason}'`).join(', ')})`)
 export class Watch {
