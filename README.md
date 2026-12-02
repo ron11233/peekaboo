@@ -80,12 +80,14 @@ Google is checked for real, so signing in locally needs your own [Google client 
 
 ## Watches
 
-A signed-in User creates a Watch, reads it back and confirms its value. All routes need `Authorization: Bearer <access token>`.
+A signed-in User creates a Watch, reads it back, confirms its value, lists their Watches and deletes them. All routes need `Authorization: Bearer <access token>`.
 
 | Request | Body | Answer |
 |---|---|---|
 | `POST /watches` | `{ "pageAddress": "...", "selector": "...", "alternativeSelectors": ["...", ...] }` | 201 `{ "id": "<uuid>" }` |
 | `GET /watches/<id>` | none | 200 `{ "id": "<uuid>", "status": "pending", "observedValue": null, "failureReason": null }` |
+| `GET /watches` | none | 200 a list, newest first, of `{ "id": "<uuid>", "pageAddress": "...", "status": "pending", "observedValue": null, "failureReason": null, "lastChange": null }` (`[]` when there are none) |
+| `DELETE /watches/<id>` | none | 204 with no body; 404 if not found |
 | `POST /watches/<id>/confirm` | none | 200 `{ "id": "<uuid>", "status": "active", "observedValue": "...", "failureReason": null }` |
 
 - A new Watch is Pending, and `observedValue` is `null` until it has been read.
@@ -113,6 +115,7 @@ A signed-in User creates a Watch, reads it back and confirms its value. All rout
   | 500 | `first_check_not_queued` | the first Check could not be queued |
 
   The address is stored exactly as sent. A body that is not valid JSON gets a 400 with a message only.
+- The list holds only the User's own Watches (any status, no selector), with no paging; `lastChange` is always `null` until Changes exist. Delete removes the Watch row at once, whatever its status, and a Pending Watch's queued first Check then finds nothing. A repeated Delete gets the 404 below, which means "already gone". Later tables that point to a Watch must use `ON DELETE CASCADE`.
 - A missing or invalid access token gets 401. A User only sees their own Watches: another User's Watch, an unknown ID and an ID that is not a UUID all get the same 404.
 
 ## Settings

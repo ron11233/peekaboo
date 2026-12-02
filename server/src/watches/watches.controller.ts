@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   Get,
   HttpCode,
   NotFoundException,
@@ -75,6 +76,21 @@ export class WatchesController {
     return this.watches.create(request.userId, readNewWatch(body));
   }
 
+  // The User's own Watches of any status, newest first. No selector, no alternatives.
+  @Get()
+  async list(@Req() request: AuthenticatedRequest) {
+    const watches = await this.watches.list(request.userId);
+    // lastChange stays null until Changes exist (#13).
+    return watches.map((watch) => ({
+      id: watch.id,
+      pageAddress: watch.pageAddress,
+      status: watch.status,
+      observedValue: watch.observedValue,
+      failureReason: watch.failureReason,
+      lastChange: null,
+    }));
+  }
+
   @Get(':id')
   async get(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
     const watch = await this.watches.find(request.userId, id);
@@ -85,6 +101,13 @@ export class WatchesController {
       observedValue: watch.observedValue,
       failureReason: watch.failureReason,
     };
+  }
+
+  // Unknown, not a UUID, someone else's and already deleted all get the same 404.
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
+    if (!(await this.watches.remove(request.userId, id))) throw new NotFoundException();
   }
 
   // Makes the observed value the Baseline. Confirming a Watch that is already Active answers 200 again.
