@@ -43,20 +43,25 @@ jobs:
         working-directory: server
       - run: npm run build
         working-directory: server
-      # Groups 1 and 2 name their files by number. Group 3 runs all the others, so a new file
-      # is never left out. The numbers are chosen to give the groups similar run times.
+      # A file goes to a group by its number: number mod 3, where the multiples of 3 are group 3.
+      # A new file joins a group by its number, with no list to edit, and new tickets are spread
+      # across the groups. This does not weigh slow files, so move one by renaming only if a
+      # group gets much slower than the others.
       - name: Run test group ${{ matrix.group }}
         shell: bash
         run: |
-          case "$GROUP" in
-            1) files=$(ls tests/*.test.mjs | grep -E "^tests/($GROUP_1)-") ;;
-            2) files=$(ls tests/*.test.mjs | grep -E "^tests/($GROUP_2)-") ;;
-            3) files=$(ls tests/*.test.mjs | grep -vE "^tests/($GROUP_1|$GROUP_2)-") ;;
-          esac
+          files=""
+          for f in tests/*.test.mjs; do
+            n=$(basename "$f" | cut -d- -f1)
+            [[ "$n" =~ ^[0-9]+$ ]] || { echo "$f does not start with a number"; exit 1; }
+            g=$(( 10#$n % 3 ))
+            [ "$g" -eq 0 ] && g=3
+            [ "$g" = "$GROUP" ] && files="$files $f"
+          done
+          # With no files, node --test would run every file.
+          [ -n "$files" ] || { echo "No test files for group $GROUP"; exit 1; }
           echo "$files"
           node --test --test-concurrency=1 $files
         env:
           GROUP: ${{ matrix.group }}
-          GROUP_1: '05|08|09'
-          GROUP_2: '01|02|03|04|10|11'
           LOCALSTACK_AUTH_TOKEN: ${{ secrets.LOCALSTACK_AUTH_TOKEN }}
