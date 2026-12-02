@@ -73,6 +73,10 @@ A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAI
 
 In a **code only** ticket, the developer started in section 2 is the round 1 developer: don't start another.
 
+### An agent that stops before its report
+
+A report that only says the agent is waiting (an "interim hold"), or a notification that the agent stopped with its own background work running, is not a verdict. Don't start the next step. Wait for the notification that the agent has finished, then ask it once with SendMessage for its final report. If that report doesn't arrive, read the report file the agent wrote (`~/qa-report-<ticket>.md` for QA) and use it word for word. If there is none, tell the user and ask how to continue.
+
 ### When to stop and ask
 
 Stop and ask the user when:

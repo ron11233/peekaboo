@@ -129,6 +129,9 @@ Never run the full suite: `qa` and CI do that. Run:
 
 ## Final report
 
+Never end your turn while a command you started is still running; wait for it first. You
+have one report, so don't use it for a "waiting" note.
+
 Start with DONE or BLOCKED, then anything the user must fix or decide. Include:
 
 - the branch name and commit IDs

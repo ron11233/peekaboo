@@ -263,3 +263,13 @@ Newest last.
 - **Design choice:** I accept an occasional extra round after CI finds a regression, in return for a much shorter QA step. `ron-flow` is unchanged: it already stops and asks when a CI check fails.
 - **Known risk:** A regression in an older test file is found only after the pull request is open, and costs a developer round. The cheap first test checks the Docker setup, not the ticket. The "home folder" fix assumes a Mac with Docker Desktop.
 - **Result:** Not yet observed.
+
+### 26. Agents wait for their own runs before they report
+
+- **Date:** 2026-12-02
+- **Files:** `.claude/agents/qa.md`, `.claude/agents/developer.md`, `.claude/skills/ron-flow/SKILL.md`
+- **Problem:** On #11 the `qa` agent started its test run in the background and ended its turn to wait. Its only hand-back was the note "Waiting for the regression run to finish. This is an interim hold". When the run finished, its final report was refused, and I had to paste it to the coordinator myself. The coordinator also asked for the report too early, and did not ask again after the finish notification. `qa` had only Bash and Read, so it had no way to wait.
+- **Change:** `qa` gets the Monitor tool and a rule not to end its turn or report while a command it started is still running. It also writes its final report to `~/qa-report-<ticket>.md` before handing back. `developer` gets the same "don't stop while a run is going" rule. `ron-flow` treats an interim or "waiting" stop as no verdict: it waits for the finish notification, asks once for the report, and falls back to the report file.
+- **Design choice:** Prevention in the agent, plus a fallback in the skill, because the one-report limit is the harness's and I can't change it.
+- **Known risk:** I haven't checked that a subagent can use Monitor; if it can't, `qa` is back to having no way to wait, and the report file is the only protection. The report file lives in the home folder and can go stale between tickets.
+- **Result:** Not yet observed.
