@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import {
   INTERVAL, NEVER, SENDER, alertsOf, assertUnsent, changeIdsOf, clearInbox, closePurgeClient, countOf,
-  createSender, insertAlert, insertChange, isLockable, messageWith, messages, messagesTo, ownedBy, purgePlainQueue,
+  createSender, failureLogged, insertAlert, insertChange, isLockable, messageWith, messages, messagesTo, ownedBy, purgePlainQueue,
   quietStack, reset, senderAddress, setInbox, startSender, startedStack, stopSender, waitForOpenSend, waitForSent,
 } from './alert-helpers.mjs';
 import { signIn } from './auth-helpers.mjs';
@@ -302,10 +302,8 @@ test('[R14][R15] a failed Alert is not retried at once, and is sent at the next 
   await setInbox('fail', failing.email);
   await makeChange(failing.id);
   const [attempted] = await alertsOf(failing.id);
-  await waitFor('the failed send to be logged', async () => {
-    const output = await logs(SENDER);
-    return output.includes(attempted.id) || output.includes(failing.id);
-  }, 20_000);
+  await waitFor('the failed send to be logged', () =>
+    failureLogged({ alertId: attempted.id, watchId: failing.id }), 20_000);
   await sleep(5000);
   await assertUnsent(failing.id);
   await setInbox('ok');

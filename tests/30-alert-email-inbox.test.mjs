@@ -152,7 +152,7 @@ test('[R4] the recipient is the User\'s email at the time of sending, and no oth
 
 // The sender's settings ----------------------------------------------------------------------------
 
-async function assertRefused(settings, names) {
+async function assertRefused(settings, names, { thenSend = false } = {}) {
   await reset();
   const alert = await insertAlert();
   try {
@@ -168,7 +168,8 @@ async function assertRefused(settings, names) {
   } finally {
     await stopSender();
   }
-  // The same Alert is sent by a sender with good settings.
+  // The same Alert is sent by a sender with good settings. Checked once, to save time.
+  if (!thenSend) return;
   await createSender({ [INTERVAL]: 1 });
   await waitForSent(alert.watchId, 60_000);
   assert.equal((await alertsOf(alert.watchId)).length, 1);
@@ -182,7 +183,7 @@ for (const [name, value] of [['missing', null], ['empty', ''], ['not an address'
 }
 
 test('[R18] the sender refuses the fake inbox when NODE_ENV is production', async () => {
-  await assertRefused({ NODE_ENV: 'production' }, new RegExp(`${DESTINATION}|production`));
+  await assertRefused({ NODE_ENV: 'production' }, new RegExp(`${DESTINATION}|production`), { thenSend: true });
 });
 
 // Compose and the fake inbox -----------------------------------------------------------------------

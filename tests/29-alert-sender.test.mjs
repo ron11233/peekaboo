@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import {
   DESTINATION, INBOX_SERVICE, INTERVAL, NEVER, SENDER, alertsOf, assertUnsent, closePurgeClient, countOf,
-  createSender, insertAlert, insertAlertFor, isLockable, lockAlert, messageWith, messages, reset, setInbox,
+  createSender, failureLogged, insertAlert, insertAlertFor, isLockable, lockAlert, messageWith, messages, reset, setInbox,
   startSender, stopSender, waitForInbox, waitForOpenSend, waitForSent, withSlowAlertUpdates,
 } from './alert-helpers.mjs';
 import { assertStatus, request } from './auth-helpers.mjs';
@@ -139,15 +139,15 @@ test('[R14] a refused send stays unsent and is logged, the others are sent, and 
   const refused = await insertAlertFor({ createdAt: ago(300) });
   const others = [await insertAlertFor({ createdAt: ago(200) }), await insertAlertFor({ createdAt: ago(100) })];
   await setInbox('fail', refused.email);
-  await createSender({ [INTERVAL]: 2 });
+  // The interval and the waits keep the refused Alert below 5 failed attempts, the limit of ticket #16.
+  await createSender({ [INTERVAL]: 5 });
   for (const other of others) await waitForSent(other.watchId, 60_000);
-  // Several more rounds.
-  await sleep(5000);
+  // At least one more round.
+  await sleep(6000);
   await assertUnsent(refused.watchId);
   assert.equal((await messages()).length, 2);
-  const output = await logs(SENDER);
-  assert.ok(output.includes(refused.alertId) || output.includes(refused.watchId),
-    `the failed send is not logged with its Alert or Watch:\n${output.slice(-1500)}`);
+  assert.ok(await failureLogged(refused),
+    `the failed send is not logged with its Alert or Watch:\n${(await logs(SENDER)).slice(-1500)}`);
   assert.equal((await inspect(SENDER)).State.Status, 'running');
 
   await setInbox('ok');
@@ -159,7 +159,8 @@ test('[R14] a refused send stays unsent and is logged, the others are sent, and 
 
 test('[R14] while the inbox is down nothing is marked sent, and the Alerts are sent when it is back', async () => {
   await reset();
-  await startSender({ [INTERVAL]: 2 });
+  // As above, fewer than 5 attempts fail while the inbox is down.
+  await startSender({ [INTERVAL]: 5 });
   let alert;
   await composeOk(['stop', INBOX_SERVICE], { files: withShop() });
   try {
@@ -179,14 +180,11 @@ test('[R10] the sender posts to the address of its setting', async () => {
   await reset();
   const alert = await insertAlert();
   // Nothing listens on this port.
-  await createSender({ [INTERVAL]: 2, [DESTINATION]: 'http://fake-inbox:9' });
-  await waitFor('the failed send to be logged', async () => {
-    const output = await logs(SENDER);
-    return output.includes(alert.alertId) || output.includes(alert.watchId);
-  }, 60_000);
+  await createSender({ [INTERVAL]: 5, [DESTINATION]: 'http://fake-inbox:9' });
+  await waitFor('the failed send to be logged', () => failureLogged(alert), 60_000);
   await assertUnsent(alert.watchId);
   assert.deepEqual(await messages(), []);
-  await createSender({ [INTERVAL]: 2 });
+  await createSender({ [INTERVAL]: 5 });
   await messageWith(alert.newValue, 60_000);
   await waitForSent(alert.watchId);
 });

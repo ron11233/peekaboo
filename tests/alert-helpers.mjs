@@ -132,6 +132,14 @@ export async function waitForOpenSend(timeout = 30_000) {
       where client_addr = '${address}' and state = 'idle in transaction'`))[0]) > 0, timeout);
 }
 
+// Words that tell a failed send apart from a line about an attempt, in any wording.
+const FAILURE = /fail|error|refus|timeout|timed out|abort|could not|cannot|unable|not sent|ECONN|ENOTFOUND|EAI_AGAIN/i;
+
+// Whether one line of the sender's log names the Alert or its Watch and says that something failed.
+export const failureLogged = async ({ alertId, watchId }) =>
+  (await logs(SENDER)).split('\n').some((line) =>
+    (line.includes(alertId) || line.includes(watchId)) && FAILURE.test(line));
+
 // Alerts -------------------------------------------------------------------------------------------
 
 const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
