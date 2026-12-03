@@ -35,10 +35,12 @@ export class SqsQueue implements OnModuleDestroy {
     });
   }
 
-  protected async sendBody(body: string): Promise<void> {
-    await this.client.send(new SendMessageCommand({ QueueUrl: this.settings.queueUrl, MessageBody: body }), {
-      abortSignal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-    });
+  // With a delay, the job can be received only that many seconds later.
+  protected async sendBody(body: string, delaySeconds?: number): Promise<void> {
+    await this.client.send(
+      new SendMessageCommand({ QueueUrl: this.settings.queueUrl, MessageBody: body, DelaySeconds: delaySeconds }),
+      { abortSignal: AbortSignal.timeout(SEND_TIMEOUT_MS) },
+    );
   }
 
   // Waits up to the long poll time for one job. `stop` ends the wait early.

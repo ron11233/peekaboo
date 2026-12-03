@@ -13,7 +13,7 @@
 // R6  a Check equal to the Baseline is recorded once as "unchanged" and the job is deleted
 // R7  a job for a Watch that is gone, Pending or Broken records nothing and is deleted
 // R8  tests can run the scheduler on demand and make a Watch due now
-// R9  an unreadable page, or a value that differs from the Baseline, records no Check and the job is deleted
+// R9  an unreadable page records no Check and the job is deleted
 // R10 the same job delivered twice leaves one Check
 // R11 the real scheduler service Checks a due Watch within about 70 seconds
 // R12 the scheduler and the check worker refuse to start without a valid PLAIN_CHECK_QUEUE_URL
@@ -260,14 +260,6 @@ test('[R9] an unreadable page records no Check, and its job is deleted', async (
   const missing = await watchOnPage('<p>no such element</p>', 'x');
   const gonePage = await insertWatch({ address: 'http://fake-shop:8080/never-set', baseline: 'x' });
   await assertNothingRecorded(await Promise.all([missing.id, gonePage].map(jobFor)), [missing.id, gonePage]);
-});
-
-test('[R9] a value that differs from the Baseline records no Check, and its job is deleted', async () => {
-  await fresh();
-  await busy();
-  const differs = await watchOnPage('<span id="t">new value</span>', 'old value');
-  const differsCase = await watchOnPage('<span id="t">Price</span>', 'price');
-  await assertNothingRecorded(await Promise.all([differs.id, differsCase.id].map(jobFor)), [differs.id, differsCase.id]);
 });
 
 test('[R10] the same job delivered twice leaves one Check', async () => {

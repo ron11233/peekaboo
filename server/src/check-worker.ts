@@ -5,12 +5,13 @@ import { DatabaseModule } from './database/database-module.js';
 import { PlainCheckQueue } from './plain-check/plain-check-queue.js';
 import { PlainCheckQueueModule } from './plain-check/plain-check-queue.module.js';
 import { PlainCheckService } from './plain-check/plain-check.service.js';
+import { readSecondLookDelay, SECOND_LOOK_DELAY } from './plain-check/second-look-settings.js';
 import { runWorkerLoop } from './queue/worker-loop.js';
 import { Watch } from './watches/watch.entity.js';
 
 @Module({
   imports: [DatabaseModule, TypeOrmModule.forFeature([Watch]), PlainCheckQueueModule.register()],
-  providers: [PlainCheckService],
+  providers: [PlainCheckService, { provide: SECOND_LOOK_DELAY, useValue: readSecondLookDelay(process.env) }],
 })
 class CheckWorkerModule {}
 
