@@ -273,3 +273,22 @@ Newest last.
 - **Design choice:** Prevention in the agent, plus a fallback in the skill, because the one-report limit is the harness's and I can't change it.
 - **Known risk:** I haven't checked that a subagent can use Monitor; if it can't, `qa` is back to having no way to wait, and the report file is the only protection. The report file lives in the home folder and can go stale between tickets.
 - **Result:** Not yet observed.
+
+## Design trade-offs
+
+Product decisions I worked through with the agent, apart from the changes to the agents above.
+
+### Alerts: risk sending twice, rather than not at all
+
+- **Date:** 2026-12-03 (raised again while enriching #16; the spec already accepted the duplicate)
+- **Problem:** Sending an email and saving "sent" in the database can't happen as one step. A crash or lost connection can fall between them.
+- **Options:**
+
+  | Option | ✅ | ❌ |
+  |---|---|---|
+  | **Send first, then mark sent** | An Alert isn't lost to a crash | The same email can arrive more than once |
+  | Mark sent first, then send | Never a duplicate from a crash | A crash in between loses the email, and nothing shows it |
+
+- **Choice:** Send first, then mark sent.
+- **Accepted cost:** Duplicate emails in rare cases. A missed Change is worse for a User than hearing about it twice.
+- **Limit:** This doesn't guarantee delivery. #16 plans to set an Alert aside after 5 failed attempts.
