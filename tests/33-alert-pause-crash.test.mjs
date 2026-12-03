@@ -7,6 +7,9 @@
 //     sent; the crash counts no attempt
 // R13 an invalid pause or wait setting stops the sender from starting
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
   INTERVAL, NEVER, SENDER, alertsOf, assertUnsent, closePurgeClient, createSender, insertAlert, messageWith,
@@ -16,7 +19,7 @@ import {
   DELAYS, LONG_WAITS, PAUSED, alertOf, assertRefused, assertRunning, notify, waitForPaused,
 } from './alert-retry-helpers.mjs';
 import { closeQueueClient, withShop } from './first-check-helpers.mjs';
-import { cleanup, composeOk, inspect, path, sleep, sql, waitFor, withTempFile } from './helpers.mjs';
+import { cleanup, composeOk, inspect, sleep, sql, waitFor } from './helpers.mjs';
 import { closeSchedulerQueueClient } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -84,12 +87,12 @@ test('[R10] pausing counts no attempt; unpausing sends only the due Alerts, by a
 });
 
 // The sender as compose.yaml alone configures it: no override file.
-const upAsConfigured = () =>
-  composeOk(['up', '-d', '--no-deps', '--force-recreate', SENDER], { files: withShop() });
+const upAsConfigured = (options = []) =>
+  composeOk([...options, 'up', '-d', '--no-deps', '--force-recreate', SENDER], { files: withShop() });
 
-async function assertPausedByCompose() {
+async function assertPausedByCompose(options) {
   const alert = await insertAlert();
-  await upAsConfigured();
+  await upAsConfigured(options);
   await waitForPaused();
   await sleep(3000);
   assert.deepEqual(await messages(), []);
@@ -112,8 +115,15 @@ test('[R11] the pause can be set from the shell, and it is off when nothing sets
 
 test('[R11] the pause can be set from the optional .env file', async () => {
   await reset();
-  // Refuses to overwrite an .env file of the developer.
-  await withTempFile(path('.env'), `${PAUSED}=true\n`, assertPausedByCompose);
+  const directory = mkdtempSync(join(tmpdir(), 'peekaboo-'));
+  // Read the same way as a `.env` file next to compose.yaml, without touching the repository.
+  const envFile = join(directory, 'test.env');
+  writeFileSync(envFile, `${PAUSED}=true\n`);
+  try {
+    await assertPausedByCompose(['--env-file', envFile]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('[R12][R7] a sender killed after sending and before committing sends the same email again', async () => {

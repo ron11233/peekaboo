@@ -27,7 +27,7 @@ export const DESTINATION = 'FAKE_INBOX_URL';
 export const NEVER = 3600;
 
 // Settings from the developer's shell must not change what the tests see.
-for (const name of [INTERVAL, DESTINATION, 'SECOND_LOOK_DELAY_SECONDS']) delete process.env[name];
+for (const name of [INTERVAL, DESTINATION, 'SECOND_LOOK_DELAY_SECONDS', 'ALERT_SENDING_PAUSED']) delete process.env[name];
 
 // The fake inbox -----------------------------------------------------------------------------------
 
