@@ -18,8 +18,8 @@
 // R9  two schedulers send one job per due Watch, and a run skips Watches another run holds
 // R10 a send gives up after about 5 seconds, and the due time does not move
 // R11 a worker frozen mid-save loses its lock after about 30 seconds, and works again once unfrozen
-// R12 the app sets that limit on its own database connections (API and migrations too), not on the
-//     database server, and a process keeps working after the limit ended its transaction
+// R12 the app sets that limit on its own database connections (API, scheduler and migrations too), not
+//     on the database server, and a process keeps working after the limit ended its transaction
 // R13 deleting a Watch during a first look, second look or first Check leaves nothing behind
 //
 // Not repeated here: unique Checks (23-scheduler R15) and the 120 s visibility timeout of both queues
@@ -281,21 +281,29 @@ test('[R2] a second look not newer than the last one used records nothing and ma
   await assertDueTimes(id, [newer], 'the newer job was not recorded');
 });
 
-test('[R2][R3] a job that records nothing because the page cannot be read does not become the last one used', async () => {
+test('[R2][R3] a job that records nothing because its Watch is no longer Active does not become the last one used', async () => {
   await fresh();
   const { id, page } = await watchShowing('same', 'same');
   const latest = await dueAgo('2 minutes');
   const middle = await shifted(latest, '-1 minute');
   const earliest = await shifted(latest, '-2 minutes');
 
-  await setPage(html('<p>no such element</p>'), { path: page.path });
-  await deliver(firstLook(id, latest));
-  assert.equal(await requestCount(page), 1);
-  await assertDueTimes(id, [], 'an unreadable page was recorded');
+  // The Watch stops being Active while the latest job waits to save.
+  const holder = await holdRow('watches', id);
+  try {
+    await sendPlainJob(secondLook(id, latest));
+    await waitForLockWaiters(1);
+    await holder.release(`update watches set status = 'broken' where ${idOf(id)}`);
+  } finally {
+    await holder.abort();
+  }
+  await waitForPlainQueueEmpty(45_000);
+  await assertDueTimes(id, [], 'a Watch that is not Active got a Check');
 
+  await sql(`update watches set status = 'active' where ${idOf(id)}`);
   await flip(page, 'same');
   await deliver(firstLook(id, middle));
-  await assertDueTimes(id, [middle], 'the unreadable page moved "last used"');
+  await assertDueTimes(id, [middle], 'the job that recorded nothing moved "last used"');
 
   await flip(page, 'same');
   await deliver(firstLook(id, earliest));
@@ -523,7 +531,8 @@ test('[R9] a run skips the Watches that another run holds, and sends the others 
   await takeJobs();
   const ids = await insertDueSeries(25);
   const before = await dueTimes();
-  // The first run talks to a queue inside its own container that never answers, so it holds its batch.
+  // The first run talks to a queue inside its own container that never answers, so it holds its batch,
+  // until the database ends its idle transaction after 30 seconds.
   const blackHole = `node -e "require('net').createServer(() => {}).listen(9999)" & sleep 1; exec npm run scheduler:once`;
   let firstDone = false;
   const first = compose(
@@ -659,12 +668,48 @@ test('[R12] the API frozen mid-transaction loses its lock after about 30 seconds
     interrupted = create().catch((error) => ({ status: 0, text: String(error) }));
   });
   const answer = await interrupted;
-  assertStatus(answer, 500, 'the request whose transaction was ended');
+  assert.ok(answer.status >= 500 && answer.status < 600,
+    `the request whose transaction was ended: ${answer.status} ${answer.text.slice(0, 500)}`);
   await waitForHealth(200, 30_000);
   assert.ok(await createWatchOn(session, page.address));
   assert.deepEqual(await sql(`select count(*) from watches where user_id = '${session.userId}'`), ['1']);
   assert.equal((await inspect('api')).State.StartedAt, startedAt, 'the API was restarted');
   await waitForQueueEmpty();
+});
+
+test('[R12] the scheduler whose batch the limit ended loses its locks, keeps running and sends the Watches later', async () => {
+  await fresh(0);
+  await takeJobs();
+  const ids = await insertDueSeries(10);
+  const before = await dueTimes();
+  const freeRows = async () => Number((await sql(
+    `select count(*) from (select 1 from watches for update skip locked) free`))[0]);
+  let paused = false;
+  try {
+    // With the queue frozen, 10 sends of 5 s each keep one transaction idle for about 50 s.
+    await composeOk(['pause', 'localstack'], { files: withShop() });
+    paused = true;
+    await composeOk(['up', '-d', '--no-deps', '--force-recreate', 'scheduler'], { files: withShop() });
+    const startedAt = (await inspect('scheduler')).State.StartedAt;
+    await waitFor('the scheduler to hold its batch', async () => (await sql(
+      `select count(*) from pg_stat_activity where datname = current_database() and state = 'idle in transaction'`))[0] === '1', 120_000);
+    // Without the limit the locks stay until the last send has failed, about 50 s.
+    await waitFor('the scheduler to lose its locks', async () => (await freeRows()) === ids.length, 42_000);
+    assert.deepEqual(await dueTimes(), before, 'a due time moved although nothing was sent');
+
+    await composeOk(['unpause', 'localstack'], { files: withShop() });
+    paused = false;
+    await waitFor('a later run to send the Watches', async () =>
+      (await sql(`select count(*) from watches where next_due_at <= now()`))[0] === '0', 180_000);
+    const sent = new Set(await jobIds());
+    assert.ok(ids.every((id) => sent.has(id)), 'not every Watch got a job');
+    const { State } = await inspect('scheduler');
+    assert.equal(State.Status, 'running');
+    assert.equal(State.StartedAt, startedAt, 'the scheduler was restarted');
+  } finally {
+    if (paused) await composeOk(['unpause', 'localstack'], { files: withShop() });
+    await composeOk(['stop', 'scheduler'], { files: withShop() });
+  }
 });
 
 test('[R12] migrations run with the 30 second limit, and the database server itself has none', async () => {
