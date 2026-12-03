@@ -1,0 +1,53 @@
+import { Logger, Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { listenForAlerts } from './alerts/alert-listener.js';
+import { AlertSenderService } from './alerts/alert-sender.service.js';
+import { readAlertSettings } from './alerts/alert-settings.js';
+import { EmailSender } from './alerts/email-sender.js';
+import { FakeInboxEmailSender } from './alerts/fake-inbox-email-sender.js';
+import { DatabaseModule } from './database/database-module.js';
+
+const settings = readAlertSettings(process.env);
+
+@Module({
+  imports: [DatabaseModule],
+  providers: [AlertSenderService, { provide: EmailSender, useValue: new FakeInboxEmailSender(settings.fakeInboxUrl) }],
+})
+class AlertSenderModule {}
+
+// No HTTP server: a round of sending at startup, on each notification and on the backup timer.
+const app = await NestFactory.createApplicationContext(AlertSenderModule);
+const logger = new Logger('AlertSender');
+const sender = app.get(AlertSenderService);
+
+// On SIGTERM the current Alert is finished and the sender exits.
+const stopping = new AbortController();
+process.on('SIGTERM', () => stopping.abort());
+process.on('SIGINT', () => stopping.abort());
+
+// A wake during a round is remembered, so that another round follows.
+let pending = false;
+let resume: (() => void) | undefined;
+const wake = () => {
+  pending = true;
+  resume?.();
+};
+stopping.signal.addEventListener('abort', wake);
+
+const timer = setInterval(wake, settings.backupIntervalSeconds * 1000);
+const listening = listenForAlerts(wake, stopping.signal);
+
+logger.log('Alert sender started');
+while (!stopping.signal.aborted) {
+  if (!pending) await new Promise<void>((resolve) => (resume = resolve));
+  pending = false;
+  try {
+    await sender.sendRound(stopping.signal);
+  } catch (error) {
+    // For example the database is down. The next notification or the timer tries again.
+    logger.error(`Round failed: ${error instanceof Error ? error.stack : error}`);
+  }
+}
+clearInterval(timer);
+await listening;
+await app.close();

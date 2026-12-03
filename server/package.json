@@ -12,6 +12,7 @@
     "start:worker:dev": "nest start --watch --entryFile worker",
     "start:scheduler": "nest start --entryFile scheduler",
     "start:check-worker": "nest start --entryFile check-worker",
+    "start:alert-sender": "nest start --entryFile alert-sender",
     "scheduler:once": "node dist/scheduler-once.js",
     "migration:generate": "npm run build && typeorm migration:generate -d dist/database/data-source.js",
     "migration:run": "typeorm migration:run -d dist/database/data-source.js"
@@ -34,6 +35,7 @@
   "devDependencies": {
     "@nestjs/cli": "^12.0.15",
     "@types/node": "^24.19.4",
+    "@types/pg": "^8.23.1",
     "typescript": "~6.0"
   }
 }

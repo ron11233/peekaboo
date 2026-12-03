@@ -1,7 +1,7 @@
 // Reads the settings of one queue. An error names the setting but never shows a value. The AWS
 // region and credentials are read by the AWS client from AWS_REGION, AWS_ACCESS_KEY_ID and
 // AWS_SECRET_ACCESS_KEY.
-function webAddress(name: string, value: string): string {
+export function webAddress(name: string, value: string): string {
   let protocol: string;
   try {
     protocol = new URL(value).protocol;
