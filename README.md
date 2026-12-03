@@ -67,7 +67,7 @@ The worker is a second container from the same image as the API, with no port. I
 Two more containers from the same image, with no port: `scheduler` and `check-worker`. The start command runs both.
 
 - The `scheduler` wakes at the start of each minute and calls `SchedulerService.runOnce`. A run claims the current calendar minute in the one-row table `scheduler_runs` (database time), so only one run per minute proceeds. It then sends a job `{"watchId","dueAt"}` to the `plain-check` queue for each Active Watch whose `next_due_at` has passed, oldest first, in batches of 10 (rows locked by someone else are skipped). Only for a job that was sent, `next_due_at` moves to the due time plus 15 minutes, or to the first slot of that 15-minute grid after now. A Watch whose job could not be sent waits for the next minute, and a whole batch failing stops the run. On SIGTERM it finishes the current batch and exits.
-- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged` (a second job for the same Watch and due time adds nothing). If the text differs, it takes a [second look](#second-look) first. If the Watch is gone or not Active, or the page cannot be read, nothing is recorded and the job is deleted; an unreadable page is only logged for now. A job with an invalid field is dropped with a warning.
+- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged`, [with the Watch locked](#duplicate-and-late-jobs). If the text differs, it takes a [second look](#second-look) first. If the Watch is gone or not Active, or the page cannot be read, nothing is recorded and the job is deleted; an unreadable page is only logged for now. A job with an invalid field is dropped with a warning, and so is a [late](#duplicate-and-late-jobs) first look.
 - Run one scheduler run on demand, as the tests do: `docker compose run --rm scheduler npm run scheduler:once`. To make a Watch due, set its `next_due_at` in the past with SQL. To allow another run in the same minute, clear the record: `update scheduler_runs set last_minute = '2000-01-01'`.
 - Unlike the API and the worker, these two run without a file watcher, so that they exit with an error when a setting is wrong; a changed file in `server/src` restarts them. See the logs with `docker compose logs scheduler check-worker`.
 
@@ -78,11 +78,22 @@ A value that differs from the Baseline is read once more before it counts. The c
 The second job reads the page again, and only this value is compared with the Baseline. With the Watch locked, and only if it is still Active:
 
 - equal to the Baseline: one Check `unchanged`;
-- different (also a third value, or a difference in letter case only): one Check `changed`, a row in `changes` (old value, new value, time), and the new value becomes the Baseline and the observed value. All are saved together, and only if this due time had no Check yet, so a job delivered twice changes nothing.
+- different (also a third value, or a difference in letter case only): one Check `changed`, a row in `changes` (old value, new value, time), and the new value becomes the Baseline and the observed value. All are saved together, and only for a job [newer than the last one used](#duplicate-and-late-jobs), so a job delivered twice changes nothing.
 
 If the page cannot be read on the second look, nothing is recorded and the next Check is the next scheduled one. No Alert is created yet.
 
 `SECOND_LOOK_DELAY_SECONDS` sets the delay of the check worker: whole seconds from 0 to 900, 10 if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it, so locally it is 10; to try another value, add it to the `environment` of `check-worker`. The tests stop the stack's check worker and start their own with the delay they need.
+
+## Duplicate and late jobs
+
+A job can arrive twice, late or out of order, and more than one scheduler can run. None of this gives a wrong result.
+
+- **Late:** a first look whose due time is more than 15 minutes old, by database time, reads no page and records nothing. It is logged and deleted. A second look is finished however old it is.
+- **One save:** the check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the Change and the new Baseline are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
+- **Detected only when saving:** a repeated or outdated job still loads the page, and a repeated first look can queue an extra second look.
+- **Deleting a Watch during a Check** is safe: the job finds no Watch and is deleted.
+- **Two schedulers:** a run skips the Watches that another run has locked.
+- **Stuck processes:** every database connection of the service (API, workers, scheduler and migrations) has `idle_in_transaction_session_timeout` set to 30 seconds. The database ends a transaction left idle that long, which frees its locks; the process logs the failure and carries on. The server setting is unchanged, so a `psql` session of your own has no limit.
 
 ## Sign-in
 

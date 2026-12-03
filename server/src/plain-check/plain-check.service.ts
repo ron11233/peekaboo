@@ -4,6 +4,7 @@ import { DataSource, EntityManager, Repository } from 'typeorm';
 import { readPagePlain } from '../first-check/read-page.js';
 import { Change } from '../watches/change.entity.js';
 import type { CheckResult } from '../watches/check.entity.js';
+import { CHECK_INTERVAL_MINUTES } from '../watches/check-interval.js';
 import { Watch } from '../watches/watch.entity.js';
 import { PlainCheckQueue, type PlainCheckJob } from './plain-check-queue.js';
 import { SECOND_LOOK_DELAY } from './second-look-settings.js';
@@ -25,8 +26,8 @@ function parse(body: string): PlainCheckJob | undefined {
 
 // Handles one plain-check job. A value that differs from the Baseline is not recorded at once: a
 // delayed job takes a second look, so that no worker waits. Returns when the job is done and can be
-// deleted: also when nothing is recorded, because the Watch is gone or not Active, or the page cannot
-// be read. Throws on our own errors, so that the job comes back.
+// deleted: also when nothing is recorded, because the Watch is gone or not Active, the job is late or
+// outdated, or the page cannot be read. Throws on our own errors, so that the job comes back.
 @Injectable()
 export class PlainCheckService {
   private readonly logger = new Logger(PlainCheckService.name);
@@ -46,33 +47,53 @@ export class PlainCheckService {
     }
     const watch = await this.watches.findOneBy({ id: job.watchId });
     if (!watch || watch.status !== 'active') return;
+    // A second look is finished however old it is.
+    if (!job.secondLook && (await this.isLate(job.dueAt))) {
+      this.logger.warn(`Skipped a late Check of Watch ${job.watchId}, due at ${job.dueAt}`);
+      return;
+    }
     const page = await readPagePlain(watch.pageAddress, watch.selector);
     if (!page.ok) {
       this.logger.warn(`Check of Watch ${job.watchId} could not read the page (${page.reason}): ${page.problem}`);
       return;
     }
-    if (job.secondLook) {
-      await this.recordSecondLook(job, page.text);
-    } else if (page.text === watch.baseline) {
-      await this.insertCheck(this.dataSource.manager, job, 'unchanged', page.text);
-    } else {
-      await this.queue.send({ ...job, secondLook: true }, this.secondLookDelay);
-    }
+    const needsSecondLook =
+      (!job.secondLook && page.text !== watch.baseline) || (await this.record(job, page.text));
+    // Sent outside the transaction, so that no lock is held while talking to the queue.
+    if (needsSecondLook) await this.queue.send({ ...job, secondLook: true }, this.secondLookDelay);
+  }
+
+  // More than one Check interval old, by database time.
+  private async isLate(dueAt: string): Promise<boolean> {
+    const [{ late }] = await this.dataSource.query(`SELECT now() - $1::timestamptz > make_interval(mins => $2) AS late`, [
+      dueAt,
+      CHECK_INTERVAL_MINUTES,
+    ]);
+    return late;
   }
 
   // The Watch may have changed while the page was read, so it is locked and read again. The Check, the
-  // Change and the new Baseline are saved together. Only a new Check can bring a Change, so that a job
-  // delivered twice changes nothing.
-  private recordSecondLook(job: PlainCheckJob, value: string): Promise<void> {
+  // "last used" due time, the Change and the new Baseline are saved together. A job that is not newer
+  // than the last one used is ignored, so that a repeated or outdated job changes nothing. True if
+  // nothing was saved because a first look now differs from the Baseline and needs a second look.
+  private record(job: PlainCheckJob, value: string): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
-      const watch = await manager.findOne(Watch, { where: { id: job.watchId }, lock: { mode: 'pessimistic_write' } });
-      if (!watch || watch.status !== 'active') return;
+      // No row: the Watch is gone or not Active. The database compares, to keep the microseconds.
+      const [watch]: { baseline: string; newer: boolean }[] = await manager.query(
+        `SELECT baseline, last_used_due_at IS NULL OR $2::timestamptz > last_used_due_at AS newer
+         FROM watches WHERE id = $1 AND status = 'active' FOR UPDATE`,
+        [job.watchId, job.dueAt],
+      );
+      if (!watch?.newer) return false;
       const result = value === watch.baseline ? 'unchanged' : 'changed';
-      const added = await this.insertCheck(manager, job, result, value);
-      if (!added || result === 'unchanged') return;
-      // An Active Watch always has a Baseline.
-      await manager.insert(Change, { watchId: watch.id, oldValue: watch.baseline!, newValue: value });
-      await manager.update(Watch, { id: watch.id }, { baseline: value, observedValue: value });
+      if (result === 'changed' && !job.secondLook) return true;
+      if (!(await this.insertCheck(manager, job, result, value))) return false;
+      await manager.query(`UPDATE watches SET last_used_due_at = $2::timestamptz WHERE id = $1`, [job.watchId, job.dueAt]);
+      if (result === 'changed') {
+        await manager.insert(Change, { watchId: job.watchId, oldValue: watch.baseline, newValue: value });
+        await manager.update(Watch, { id: job.watchId }, { baseline: value, observedValue: value });
+      }
+      return false;
     });
   }
 
