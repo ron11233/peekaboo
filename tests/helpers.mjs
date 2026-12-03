@@ -27,6 +27,8 @@ export function run(command, args, { cwd = ROOT, env = cleanEnv(), timeout = 600
     const child = spawn(command, args, { cwd, env });
     let output = '';
     let stdout = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       output += chunk;
       stdout += chunk;
