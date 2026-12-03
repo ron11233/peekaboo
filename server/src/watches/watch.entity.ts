@@ -66,6 +66,11 @@ export class Watch {
   @Column({ name: 'next_due_at', type: 'timestamptz', nullable: true })
   nextDueAt!: Date | null;
 
+  // The due time of the newest job whose Check was recorded: an older or equal one is ignored.
+  // Written and compared with SQL, so that it keeps its microseconds.
+  @Column({ name: 'last_used_due_at', type: 'timestamptz', nullable: true })
+  lastUsedDueAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }

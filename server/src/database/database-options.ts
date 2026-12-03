@@ -9,13 +9,16 @@ import { WatchCreation } from '../watches/watch-creation.entity.js';
 import { Watch } from '../watches/watch.entity.js';
 import { readDatabaseSettings } from './database-settings.js';
 
-// Shared by the API and the TypeORM command line.
+// Shared by every process of the service and the TypeORM command line.
 export function databaseOptions(): DataSourceOptions {
   return {
     type: 'postgres',
     ...readDatabaseSettings(process.env),
     // An attempt that gets no answer fails, so that it can be retried.
     connectTimeoutMS: 10_000,
+    // The database ends a transaction that stays idle this long, so that a frozen or stuck process
+    // cannot keep its row locks.
+    extra: { idle_in_transaction_session_timeout: 30_000 },
     entities: [User, RefreshToken, Watch, WatchCreation, Check, Change, SchedulerRun],
     migrations: [join(import.meta.dirname, '../migrations/*.js')],
     // The schema changes only through migrations.
