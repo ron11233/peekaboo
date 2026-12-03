@@ -141,11 +141,13 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 ### Processing a Check
 - Drop the job if the Watch is gone or not Active. Skip a first look if its due time is more than one interval old (threshold proposed). A second look is finished however old it is.
 - Read the element. The selector must match exactly one element.
+- If the page cannot be read on this first look, it is a Failure at once, with no second look. A first look equal to the Baseline ends the Check.
 - If the text differs from the Baseline, load again 10 seconds later. This second look is a delayed job on the queue, so no worker waits; under a backlog it can come later.
 - In one transaction: lock the Watch, ignore the job unless it is newer than the last one used, record the Check, apply the result. The job is deleted from the queue afterwards.
 - Different on both looks: record a Change with the latest value, update the Baseline, create an Alert.
 - Equal to the Baseline on either look: reset the failure count and change nothing else.
-- Page problem on either look: increase the failure count and retry after 15 minutes, 1 hour, 4 hours, then 12 hours. The fifth consecutive Failure makes the Watch Broken and creates an Alert.
+- Page problem on either look: increase the failure count and retry after 15 minutes, 1 hour, 4 hours, then 12 hours, counted from when the Failure is saved. The fifth consecutive Failure makes the Watch Broken, stores its reason, clears the next due time and creates an Alert. The reason is shown to the User only once the Watch is Broken. A value over 2,000 characters on a scheduled Check is a Failure too (`value_too_long`).
+- `CHECK_RETRY_DELAYS_SECONDS` sets the four waits: default `900,3600,14400,43200`, each from 0 to 86400.
 - Our own errors save nothing. The job is redelivered up to 3 times (proposed), then dead-lettered with an alarm. Unrecognised errors count as our own (proposed).
 - Job visibility timeout is 2 minutes.
 
@@ -159,6 +161,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 | Blocked | Forbidden or too-many-requests response, or a recognised challenge page |
 | Unreachable | Name or connection error, server error, timeout |
 | Element not found | Page loads but the selector matches none or several elements, or the text is empty |
+| Value too long (`value_too_long`) | The element's text is over 2,000 characters |
 
 - Limits: 30 seconds, 5 MB page, no images, video or fonts, a fresh browser context per Check, browser restart every 100 pages.
 - Internal, loopback and link-local addresses are refused, including after redirects and for browser sub-requests. The connection uses the address that was checked (proposed). Network rules form a second layer.
@@ -173,6 +176,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - A crash between sending and committing can send a duplicate. This is accepted.
 - A configuration switch pauses sending: `ALERT_SENDING_PAUSED`, `true` or `false` (default), applied when the sender restarts. Unsent Alerts wait.
 - Page text is escaped.
+- The Alert of a Broken Watch says that the page could not be checked 5 times in a row and checking has stopped, gives the reason, the last value (the Baseline) and the page link, and says to create a new Watch. A Watch gets at most one.
 
 ### Sign-in
 - Google sign-in, after which the service issues its own tokens.
