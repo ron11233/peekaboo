@@ -78,19 +78,21 @@ async function setWorkers(count) {
   running = undefined;
   if (count === 0) {
     await composeOk(['stop', 'check-worker'], { files: withShop() });
+    // The stopped worker may have left a long poll open, which would still take the next job.
+    await sleep(LONG_POLL_LEFTOVER);
   } else {
     await withSettings('check-worker', { SECOND_LOOK_DELAY_SECONDS: String(SECOND_LOOK_SECONDS) }, (files) =>
       composeOk(['up', '-d', '--no-deps', '--scale', `check-worker=${count}`, 'check-worker'], { files: withShop(files) }));
     await waitFor(`${count} check worker(s) to start`, async () =>
       (await logs('check-worker')).split('\n').filter((line) => line.includes('Worker started')).length >= count, 90_000);
+    // So may a worker that was just removed: wait before the next job is sent.
+    if (before === undefined || before > count) await sleep(LONG_POLL_LEFTOVER);
     // Proof that jobs are taken, so that no test's job waits while a worker still starts.
     const warm = await insertWatch({ address: (await setPage(shop('warm'))).address, baseline: 'warm' });
     await sendPlainJob(await jobFor(warm));
     await waitFor('a worker to record a Check', async () => (await checksOf(warm)).length === 1, 90_000);
     await sql(`delete from watches where ${idOf(warm)}`);
   }
-  // A worker that was just removed may have left a long poll open.
-  if (count === 0 || before === undefined || before > count) await sleep(LONG_POLL_LEFTOVER);
   running = count;
 }
 
@@ -402,27 +404,24 @@ test('[R1][R3] when "last used" cannot be saved, an "unchanged" first look saves
 });
 
 test('[R1][R2] with two workers saving at once, the older job sees what the newer one saved under the lock', async () => {
+  // The next test goes back to the number of workers it needs.
   await fresh(2);
+  const { id } = await watchShowing('same', 'same');
+  const newer = await dueAgo('3 minutes');
+  const older = await shifted(newer, '-1 minute');
+  const holder = await holdRow('watches', id);
   try {
-    const { id } = await watchShowing('same', 'same');
-    const newer = await dueAgo('3 minutes');
-    const older = await shifted(newer, '-1 minute');
-    const holder = await holdRow('watches', id);
-    try {
-      // The newer job waits for the lock first, so it also gets it first.
-      await sendPlainJob(firstLook(id, newer));
-      await waitForLockWaiters(1);
-      await sendPlainJob(firstLook(id, older));
-      await waitForLockWaiters(2);
-      await holder.release();
-    } finally {
-      await holder.abort();
-    }
-    await waitForPlainQueueEmpty(45_000);
-    await assertDueTimes(id, [newer], 'the older job was recorded too');
+    // The newer job waits for the lock first, so it also gets it first.
+    await sendPlainJob(firstLook(id, newer));
+    await waitForLockWaiters(1);
+    await sendPlainJob(firstLook(id, older));
+    await waitForLockWaiters(2);
+    await holder.release();
   } finally {
-    await setWorkers(1);
+    await holder.abort();
   }
+  await waitForPlainQueueEmpty(45_000);
+  await assertDueTimes(id, [newer], 'the older job was recorded too');
 });
 
 // Late jobs ---------------------------------------------------------------------------------------
