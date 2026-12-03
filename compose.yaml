@@ -175,6 +175,9 @@ services:
     environment:
       <<: *database-settings
       FAKE_INBOX_URL: http://fake-inbox:8025
+      # `true`, from your shell or the .env file, holds every Alert back. An empty value is refused
+      # rather than read as `false`.
+      ALERT_SENDING_PAUSED: ${ALERT_SENDING_PAUSED-false}
     depends_on:
       migrate:
         condition: service_completed_successfully

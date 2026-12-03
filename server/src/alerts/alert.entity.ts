@@ -42,4 +42,19 @@ export class Alert {
   // Null while unsent.
   @Column({ name: 'sent_at', type: 'timestamptz', nullable: true })
   sentAt!: Date | null;
+
+  // How many sends have failed.
+  @Column({ type: 'integer', default: 0 })
+  attempts!: number;
+
+  // After a failed send, when the Alert is due again.
+  @Column({ name: 'next_attempt_at', type: 'timestamptz', nullable: true })
+  nextAttemptAt!: Date | null;
+
+  // Set once the last attempt failed: never sent again unless revived by hand.
+  @Column({ name: 'set_aside_at', type: 'timestamptz', nullable: true })
+  setAsideAt!: Date | null;
+
+  @Column({ name: 'last_error', type: 'text', nullable: true })
+  lastError!: string | null;
 }
