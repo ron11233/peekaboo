@@ -166,5 +166,38 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
+  # Emails each unsent Alert. Same image, no port. It has no real email service yet, so it refuses
+  # to start without the fake inbox.
+  alert-sender:
+    build: ./server
+    init: true
+    command: ['npm', 'run', 'start:alert-sender']
+    environment:
+      <<: *database-settings
+      FAKE_INBOX_URL: http://fake-inbox:8025
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      fake-inbox:
+        condition: service_started
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./server/src
+          target: /app/src
+        - action: rebuild
+          path: ./server/package-lock.json
+
+  # For local development and tests only: takes the place of the email service. Read the emails at
+  # http://localhost:8025. They are kept in memory.
+  fake-inbox:
+    image: node:24-alpine
+    init: true
+    command: ['node', '/app/server.mjs']
+    volumes:
+      - ./fake-inbox:/app:ro
+    ports:
+      - '127.0.0.1:8025:8025'
+
 volumes:
   db-data:

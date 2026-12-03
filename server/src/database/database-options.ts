@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { DataSourceOptions } from 'typeorm';
+import { Alert } from '../alerts/alert.entity.js';
 import { RefreshToken } from '../auth/refresh-token.entity.js';
 import { SchedulerRun } from '../scheduler/scheduler-run.entity.js';
 import { User } from '../users/user.entity.js';
@@ -19,7 +20,7 @@ export function databaseOptions(): DataSourceOptions {
     // The database ends a transaction that stays idle this long, so that a frozen or stuck process
     // cannot keep its row locks.
     extra: { idle_in_transaction_session_timeout: 30_000 },
-    entities: [User, RefreshToken, Watch, WatchCreation, Check, Change, SchedulerRun],
+    entities: [User, RefreshToken, Watch, WatchCreation, Check, Change, Alert, SchedulerRun],
     migrations: [join(import.meta.dirname, '../migrations/*.js')],
     // The schema changes only through migrations.
     synchronize: false,

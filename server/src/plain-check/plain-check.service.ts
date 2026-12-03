@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
+import { Alert, ALERT_CHANNEL } from '../alerts/alert.entity.js';
 import { readPagePlain } from '../first-check/read-page.js';
 import { Change } from '../watches/change.entity.js';
 import type { CheckResult } from '../watches/check.entity.js';
@@ -73,7 +74,7 @@ export class PlainCheckService {
   }
 
   // The Watch may have changed while the page was read, so it is locked and read again. The Check, the
-  // "last used" due time, the Change and the new Baseline are saved together. A job that is not newer
+  // "last used" due time, the Change, its Alert and the new Baseline are saved together. A job that is not newer
   // than the last one used is ignored, so that a repeated or outdated job changes nothing. True if
   // nothing was saved because a first look now differs from the Baseline and needs a second look.
   private record(job: PlainCheckJob, value: string): Promise<boolean> {
@@ -90,8 +91,11 @@ export class PlainCheckService {
       if (!(await this.insertCheck(manager, job, result, value))) return false;
       await manager.query(`UPDATE watches SET last_used_due_at = $2::timestamptz WHERE id = $1`, [job.watchId, job.dueAt]);
       if (result === 'changed') {
-        await manager.insert(Change, { watchId: job.watchId, oldValue: watch.baseline, newValue: value });
+        const change = await manager.insert(Change, { watchId: job.watchId, oldValue: watch.baseline, newValue: value });
         await manager.update(Watch, { id: job.watchId }, { baseline: value, observedValue: value });
+        await manager.insert(Alert, { watchId: job.watchId, type: 'change', changeId: change.identifiers[0].id });
+        // Delivered only when the transaction commits.
+        await manager.query(`NOTIFY ${ALERT_CHANNEL}`);
       }
       return false;
     });

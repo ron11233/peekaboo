@@ -12,7 +12,7 @@ First [get a LocalStack token](#localstack-token). Then:
 docker compose up --build --watch --force-recreate
 ```
 
-This starts PostgreSQL and a local queue (LocalStack), applies new migrations, then starts the API and the worker:
+This starts PostgreSQL, a local queue (LocalStack) and a [fake inbox](#alerts), applies new migrations, then starts the API, the worker, the [scheduler and check worker](#scheduler-and-check-worker) and the [Alert sender](#alerts):
 
 ```sh
 curl http://localhost:3000/health
@@ -20,7 +20,7 @@ curl http://localhost:3000/health
 
 It returns 200 if the API reaches the database within 3 seconds, otherwise 503. An API that starts while the database is unreachable or rejects the login keeps retrying and accepts no requests until it connects, so look for the reason in its logs.
 
-Editing a file in `server/src` restarts the API and the worker. A changed `package-lock.json` rebuilds it. The API (port 3000), PostgreSQL (port 5432) and the queue (port 4566) accept connections from this machine only.
+Editing a file in `server/src` restarts the API and the worker. A changed `package-lock.json` rebuilds it. The API (port 3000), PostgreSQL (port 5432), the queue (port 4566) and the fake inbox (port 8025) accept connections from this machine only.
 
 Always start with the whole command:
 
@@ -78,9 +78,9 @@ A value that differs from the Baseline is read once more before it counts. The c
 The second job reads the page again, and only this value is compared with the Baseline. With the Watch locked, and only if it is still Active:
 
 - equal to the Baseline: one Check `unchanged`;
-- different (also a third value, or a difference in letter case only): one Check `changed`, a row in `changes` (old value, new value, time), and the new value becomes the Baseline and the observed value. All are saved together, and only for a job [newer than the last one used](#duplicate-and-late-jobs), so a job delivered twice changes nothing.
+- different (also a third value, or a difference in letter case only): one Check `changed`, a row in `changes` (old value, new value, time), an [Alert](#alerts), and the new value becomes the Baseline and the observed value. All are saved together, and only for a job [newer than the last one used](#duplicate-and-late-jobs), so a job delivered twice changes nothing.
 
-If the page cannot be read on the second look, nothing is recorded and the next Check is the next scheduled one. No Alert is created yet.
+If the page cannot be read on the second look, nothing is recorded and the next Check is the next scheduled one.
 
 `SECOND_LOOK_DELAY_SECONDS` sets the delay of the check worker: whole seconds from 0 to 900, 10 if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it, so locally it is 10; to try another value, add it to the `environment` of `check-worker`. The tests stop the stack's check worker and start their own with the delay they need.
 
@@ -89,11 +89,35 @@ If the page cannot be read on the second look, nothing is recorded and the next 
 A job can arrive twice, late or out of order, and more than one scheduler can run. None of this gives a wrong result.
 
 - **Late:** a first look whose due time is more than 15 minutes old, by database time, reads no page and records nothing. It is logged and deleted. A second look is finished however old it is.
-- **One save:** the check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the Change and the new Baseline are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
+- **One save:** the check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the Change, its Alert and the new Baseline are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
 - **Detected only when saving:** a repeated or outdated job still loads the page, and a repeated first look can queue an extra second look.
 - **Deleting a Watch during a Check** is safe: the job finds no Watch and is deleted.
 - **Two schedulers:** a run skips the Watches that another run has locked.
-- **Stuck processes:** every database connection of the service (API, workers, scheduler and migrations) has `idle_in_transaction_session_timeout` set to 30 seconds. The database ends a transaction left idle that long, which frees its locks; the process logs the failure and carries on. The server setting is unchanged, so a `psql` session of your own has no limit.
+- **Stuck processes:** every database connection of the service (API, workers, scheduler, Alert sender and migrations) has `idle_in_transaction_session_timeout` set to 30 seconds. The database ends a transaction left idle that long, which frees its locks; the process logs the failure and carries on. The server setting is unchanged, so a `psql` session of your own has no limit.
+
+## Alerts
+
+Each Change produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. No real email is sent yet.
+
+- The check worker saves a row in `alerts` (Watch, type `change`, Change, created time, `sent_at`) in the same transaction as the Change, and notifies the Postgres channel `alerts`. A Change has at most one Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
+- The `alert-sender` (`npm run start:alert-sender`, entry point `server/src/alert-sender.ts`) is a container from the same image as the API, with no port. It sends unsent Alerts when it starts, on each notification and on a backup timer. In one transaction it locks the oldest unsent Alert that nobody else holds, sends it, sets `sent_at` and commits, so several senders can run.
+- A send that fails, or gets no answer in 5 seconds, is logged. The Alert stays unsent, the others are still sent, and it is tried again at the next notification or timer, with no limit yet.
+- A crash between sending and committing sends the email again.
+- If its listening connection drops, the sender connects and listens again, then checks the table. On SIGTERM it finishes the current Alert and exits.
+- Deleting a Watch while its Alert is being sent waits for the send; the email may still go out.
+- The subject is `Peekaboo: a change on <host name>`. The email has an HTML and a plain-text copy with the old value, the new value and the page address. Page text and the address are escaped in the HTML, and only an `http` or `https` address is a link.
+- See the log with `docker compose logs alert-sender`. A changed file in `server/src` restarts it.
+
+Settings of the sender:
+
+- `FAKE_INBOX_URL`: the fake inbox, an `http` or `https` address. `compose.yaml` sets `http://fake-inbox:8025`. The sender refuses to start without it, and also when `NODE_ENV` is `production`.
+- `ALERT_BACKUP_INTERVAL_SECONDS`: the backup timer, whole seconds from 1 to 86400, 30 if unset. `compose.yaml` does not set it.
+
+The fake inbox (`fake-inbox/server.mjs`) keeps the emails in memory, so a restart forgets them; restart it after editing the file. Its page shows each email's HTML in a sandboxed frame, so that no script runs. Besides the page it answers `POST /messages` (`{"to","subject","html","text"}`), `GET /messages` (oldest first), `DELETE /messages`, and `PUT /behaviour` (`{"mode":"ok"|"fail"|"hang","to"?}`) to refuse or never answer new emails, all of them or those to one address:
+
+```sh
+curl -X PUT http://localhost:8025/behaviour -H 'content-type: application/json' -d '{"mode":"fail"}'
+```
 
 ## Sign-in
 
@@ -175,7 +199,7 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look).
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look).
 
 `FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` of the queue of scheduled Checks. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
@@ -219,7 +243,7 @@ npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432 and 4566 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025 and 8081 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
 
 ## CI
 
