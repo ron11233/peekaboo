@@ -99,10 +99,10 @@ A job can arrive twice, late or out of order, and more than one scheduler can ru
 
 Each Change produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. No real email is sent yet.
 
-- The check worker saves a row in `alerts` (Watch, type `change`, Change, created time, `sent_at`) in the same transaction as the Change, and notifies the Postgres channel `alerts`. A Change has at most one Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
-- The `alert-sender` (`npm run start:alert-sender`, entry point `server/src/alert-sender.ts`) is a container from the same image as the API, with no port. It sends unsent Alerts when it starts, on each notification and on a backup timer. In one transaction it locks the oldest unsent Alert that nobody else holds, sends it, sets `sent_at` and commits, so several senders can run.
-- A send that fails, or gets no answer in 5 seconds, is logged. The Alert stays unsent, the others are still sent, and it is tried again at the next notification or timer, with no limit yet.
-- A crash between sending and committing sends the email again.
+- The check worker saves a row in `alerts` (Watch, type `change`, Change, created time, and the [state of sending](#retries)) in the same transaction as the Change, and notifies the Postgres channel `alerts`. A Change has at most one Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
+- The `alert-sender` (`npm run start:alert-sender`, entry point `server/src/alert-sender.ts`) is a container from the same image as the API, with no port. It sends due Alerts, oldest first, when it starts, on each notification and on a backup timer. In one transaction it locks the oldest due Alert that nobody else holds, sends it, sets `sent_at` or records the failed attempt, and commits, so several senders can run.
+- A send that fails, or gets no answer in 5 seconds, is logged and [retried later](#retries), up to 5 attempts. The other Alerts are still sent.
+- A crash between sending and committing sends the email again. Only a failed send counts as an attempt, so an Alert that keeps causing a crash or a database error is retried without limit.
 - If its listening connection drops, the sender connects and listens again, then checks the table. On SIGTERM it finishes the current Alert and exits.
 - Deleting a Watch while its Alert is being sent waits for the send; the email may still go out.
 - The subject is `Peekaboo: a change on <host name>`. The email has an HTML and a plain-text copy with the old value, the new value and the page address. Page text and the address are escaped in the HTML, and only an `http` or `https` address is a link.
@@ -112,6 +112,64 @@ Settings of the sender:
 
 - `FAKE_INBOX_URL`: the fake inbox, an `http` or `https` address. `compose.yaml` sets `http://fake-inbox:8025`. The sender refuses to start without it, and also when `NODE_ENV` is `production`.
 - `ALERT_BACKUP_INTERVAL_SECONDS`: the backup timer, whole seconds from 1 to 86400, 30 if unset. `compose.yaml` does not set it.
+- `ALERT_RETRY_DELAYS_SECONDS`: the [waits after a failed send](#retries), exactly four whole numbers from 0 to 86400 separated by commas, `60,600,3600,21600` if unset. `compose.yaml` does not set it.
+- `ALERT_SENDING_PAUSED`: `true` or `false`, `false` if unset. [Pauses sending](#pause-sending). `compose.yaml` takes it from your shell or the `.env` file.
+
+The sender refuses to start if one of these is invalid, an empty value included.
+
+### Retries
+
+An Alert is due when it is not sent, not set aside, and either never tried or its wait has passed. After the 1st to 4th failed send the sender waits 1 minute, 10 minutes, 1 hour and 6 hours. There is no separate timer, so a retry can come up to one backup interval (30 seconds) late. A wait of 0 means due again from the next round.
+
+The 5th failure sets the Alert aside: it is kept, logged as an error with its Watch, and never retried by itself. So an outage of more than about 7 hours sets Alerts aside. A rejected address is treated like an outage.
+
+In `alerts`, `attempts` counts the failed sends, `next_attempt_at` says when the Alert is due again, `set_aside_at` when it was set aside, and `last_error` why the last send failed.
+
+To revive a set-aside Alert, find its ID:
+
+```sh
+docker compose exec db psql -U peekaboo -d peekaboo -c "select id, watch_id, set_aside_at, last_error from alerts where set_aside_at is not null"
+```
+
+Then put the ID in place of `ALERT_ID`. The sender takes the Alert up within its backup interval:
+
+```sh
+docker compose exec db psql -U peekaboo -d peekaboo -c "update alerts set attempts = 0, next_attempt_at = null, set_aside_at = null where id = 'ALERT_ID'"
+```
+
+Use your own user and database name in these commands if you have changed them in `.env`.
+
+### Pause sending
+
+Add this line to the `.env` file next to `compose.yaml`:
+
+```sh
+ALERT_SENDING_PAUSED=true
+```
+
+Then recreate the sender. Emails continue until it has restarted:
+
+```sh
+docker compose up -d --build --no-deps alert-sender
+```
+
+Its log says `Alert sending is paused`. A paused sender sends nothing and counts no attempts. To set the pause for one command only, put `ALERT_SENDING_PAUSED=true` before it instead; the next recreation without it unpauses.
+
+Pausing holds Alerts but does not delete them: all of them go out after unpausing. Remove wrong ones first. List the unsent Alerts:
+
+```sh
+docker compose exec db psql -U peekaboo -d peekaboo -c "select a.id, a.created_at, a.watch_id, c.old_value, c.new_value from alerts a join changes c on c.id = a.change_id where a.sent_at is null order by a.created_at"
+```
+
+Delete a wrong one by its ID. It is not created again:
+
+```sh
+docker compose exec db psql -U peekaboo -d peekaboo -c "delete from alerts where id = 'ALERT_ID'"
+```
+
+To unpause, remove the line from `.env` and recreate the sender with the same command. Alerts still waiting for a retry go out when their wait has passed.
+
+### Fake inbox
 
 The fake inbox (`fake-inbox/server.mjs`) keeps the emails in memory, so a restart forgets them; restart it after editing the file. Its page shows each email's HTML in a sandboxed frame, so that no script runs. Besides the page it answers `POST /messages` (`{"to","subject","html","text"}`), `GET /messages` (oldest first), `DELETE /messages`, and `PUT /behaviour` (`{"mode":"ok"|"fail"|"hang","to"?}`) to refuse or never answer new emails, all of them or those to one address:
 
@@ -199,7 +257,7 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look).
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look), and the Alert sender an invalid [setting of its own](#alerts).
 
 `FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` of the queue of scheduled Checks. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 

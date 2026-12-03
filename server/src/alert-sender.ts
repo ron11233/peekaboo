@@ -38,11 +38,13 @@ const timer = setInterval(wake, settings.backupIntervalSeconds * 1000);
 const listening = listenForAlerts(wake, stopping.signal);
 
 logger.log('Alert sender started');
+if (settings.paused) logger.warn('Alert sending is paused (ALERT_SENDING_PAUSED): Alerts wait unsent');
 while (!stopping.signal.aborted) {
   if (!pending) await new Promise<void>((resolve) => (resume = resolve));
   pending = false;
+  if (settings.paused) continue;
   try {
-    await sender.sendRound(stopping.signal);
+    await sender.sendRound(stopping.signal, settings.retryDelaysSeconds);
   } catch (error) {
     // For example the database is down. The next notification or the timer tries again.
     logger.error(`Round failed: ${error instanceof Error ? error.stack : error}`);

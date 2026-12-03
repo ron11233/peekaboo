@@ -166,11 +166,12 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 
 ### Alerts
 - Created in the same transaction as the Change or the Broken status.
-- The sender locks one unsent Alert, skipping locked ones, sends it, marks it sent and commits.
+- The sender locks one due Alert, oldest first and skipping locked ones, sends it, marks it sent or records the failure, and commits.
 - A Postgres notification, sent in the transaction that creates the Alert, wakes the sender. The sender also looks at startup, after reconnecting and on its own backup timer, every 30 seconds by default. No queue and no scheduler are involved.
-- A failed send is recorded and retried later, up to 5 attempts, then set aside with an alarm (numbers proposed). The send call has a timeout.
+- A failed send is recorded and retried later, up to 5 attempts with waits of 1 minute, 10 minutes, 1 hour and 6 hours, then set aside with an alarm. A set-aside Alert is kept with the time and the last error, and is never retried automatically. The send call has a timeout of 5 seconds.
+- `ALERT_RETRY_DELAYS_SECONDS` sets the four waits: default `60,600,3600,21600`, each from 0 to 86400.
 - A crash between sending and committing can send a duplicate. This is accepted.
-- A configuration switch pauses sending. Unsent Alerts wait.
+- A configuration switch pauses sending: `ALERT_SENDING_PAUSED`, `true` or `false` (default), applied when the sender restarts. Unsent Alerts wait.
 - Page text is escaped.
 
 ### Sign-in
