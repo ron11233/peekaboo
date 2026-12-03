@@ -97,8 +97,9 @@ export async function createSender(settings = {}, { scale = 1 } = {}) {
     composeOk(['up', '-d', '--no-deps', '--force-recreate', '--scale', `${SENDER}=${scale}`, SENDER], {
       files: withShop(files),
     });
-  if (Object.keys(settings).length === 0) await up();
-  else await withSettings(SENDER, settings, up);
+  // The older tests expect a failed Alert to be tried again within seconds, so the waits between
+  // attempts (ticket #16) are zero unless a test sets its own, or removes the setting with `null`.
+  await withSettings(SENDER, { ALERT_RETRY_DELAYS_SECONDS: '0,0,0,0', ...settings }, up);
 }
 
 // A sender that has proved to be up, by sending an Alert that was waiting when it started.
