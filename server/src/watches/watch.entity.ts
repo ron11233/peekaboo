@@ -50,7 +50,8 @@ export class Watch {
   @Column({ name: 'observed_value', type: 'text', nullable: true })
   observedValue!: string | null;
 
-  // Why the first Check could not read a value. Null until then, and for a Watch that has a value.
+  // Of a Pending Watch, why the first Check could not read a value. Of a Broken one, the reason of
+  // its last Failure. Otherwise null.
   @Column({ name: 'failure_reason', type: 'text', nullable: true })
   failureReason!: FailureReason | null;
 
@@ -62,7 +63,7 @@ export class Watch {
   @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
   confirmedAt!: Date | null;
 
-  // When the next Check is due. Null while the Watch is Pending.
+  // When the next Check is due. Null while the Watch is Pending, and once it is Broken.
   @Column({ name: 'next_due_at', type: 'timestamptz', nullable: true })
   nextDueAt!: Date | null;
 
@@ -70,6 +71,10 @@ export class Watch {
   // Written and compared with SQL, so that it keeps its microseconds.
   @Column({ name: 'last_used_due_at', type: 'timestamptz', nullable: true })
   lastUsedDueAt!: Date | null;
+
+  // How many Failures in a row. The 5th makes the Watch Broken.
+  @Column({ name: 'failure_count', type: 'integer', default: 0 })
+  failureCount!: number;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

@@ -67,7 +67,7 @@ The worker is a second container from the same image as the API, with no port. I
 Two more containers from the same image, with no port: `scheduler` and `check-worker`. The start command runs both.
 
 - The `scheduler` wakes at the start of each minute and calls `SchedulerService.runOnce`. A run claims the current calendar minute in the one-row table `scheduler_runs` (database time), so only one run per minute proceeds. It then sends a job `{"watchId","dueAt"}` to the `plain-check` queue for each Active Watch whose `next_due_at` has passed, oldest first, in batches of 10 (rows locked by someone else are skipped). Only for a job that was sent, `next_due_at` moves to the due time plus 15 minutes, or to the first slot of that 15-minute grid after now. A Watch whose job could not be sent waits for the next minute, and a whole batch failing stops the run. On SIGTERM it finishes the current batch and exits.
-- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged`, [with the Watch locked](#duplicate-and-late-jobs). If the text differs, it takes a [second look](#second-look) first. If the Watch is gone or not Active, or the page cannot be read, nothing is recorded and the job is deleted; an unreadable page is only logged for now. A job with an invalid field is dropped with a warning, and so is a [late](#duplicate-and-late-jobs) first look.
+- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page like the worker. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged`, [with the Watch locked](#duplicate-and-late-jobs). If the text differs, it takes a [second look](#second-look) first. If the page cannot be read, it records a [Failure](#failures-and-broken-watches), with no second look. If the Watch is gone or not Active, nothing is recorded. The job is then deleted. A job with an invalid field is dropped with a warning, and so is a [late](#duplicate-and-late-jobs) first look.
 - Run one scheduler run on demand, as the tests do: `docker compose run --rm scheduler npm run scheduler:once`. To make a Watch due, set its `next_due_at` in the past with SQL. To allow another run in the same minute, clear the record: `update scheduler_runs set last_minute = '2000-01-01'`.
 - Unlike the API and the worker, these two run without a file watcher, so that they exit with an error when a setting is wrong; a changed file in `server/src` restarts them. See the logs with `docker compose logs scheduler check-worker`.
 
@@ -80,16 +80,26 @@ The second job reads the page again, and only this value is compared with the Ba
 - equal to the Baseline: one Check `unchanged`;
 - different (also a third value, or a difference in letter case only): one Check `changed`, a row in `changes` (old value, new value, time), an [Alert](#alerts), and the new value becomes the Baseline and the observed value. All are saved together, and only for a job [newer than the last one used](#duplicate-and-late-jobs), so a job delivered twice changes nothing.
 
-If the page cannot be read on the second look, nothing is recorded and the next Check is the next scheduled one.
+If the page cannot be read on the second look, it is a [Failure](#failures-and-broken-watches).
 
 `SECOND_LOOK_DELAY_SECONDS` sets the delay of the check worker: whole seconds from 0 to 900, 10 if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it, so locally it is 10; to try another value, add it to the `environment` of `check-worker`. The tests stop the stack's check worker and start their own with the delay they need.
+
+## Failures and Broken Watches
+
+A scheduled Check that cannot read the page, on either look, records one Check `failed` with its [reason](#watches) and adds 1 to `watches.failure_count`. A value over 2,000 characters is such a Failure (`value_too_long`). A recorded `unchanged` or `changed` Check sets the count back to 0. A skipped late first look, our own errors and the first Check of a Pending Watch don't count.
+
+After the 1st to 4th Failure in a row, the Watch is due again 15 minutes, 1 hour, 4 hours and 12 hours after the Failure is saved (database time), in place of the due time the scheduler had set.
+
+The 5th Failure in a row makes the Watch Broken. In one transaction it stores the reason, clears the next due time, keeps the Baseline and the observed value, and saves an [Alert](#alerts). Get Watch and the list show the reason only from then on. A Broken Watch is not checked again, does not count towards the limit of 20 and can only be deleted.
+
+`CHECK_RETRY_DELAYS_SECONDS` sets the four waits of the check worker: exactly four whole numbers from 0 to 86400 separated by commas, `900,3600,14400,43200` if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it; to try other values, add it to the `environment` of `check-worker`.
 
 ## Duplicate and late jobs
 
 A job can arrive twice, late or out of order, and more than one scheduler can run. None of this gives a wrong result.
 
 - **Late:** a first look whose due time is more than 15 minutes old, by database time, reads no page and records nothing. It is logged and deleted. A second look is finished however old it is.
-- **One save:** the check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the Change, its Alert and the new Baseline are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
+- **One save:** the check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the failure count and what follows from the result (a retry time, the Broken status, or the Change and the new Baseline, with any Alert) are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
 - **Detected only when saving:** a repeated or outdated job still loads the page, and a repeated first look can queue an extra second look.
 - **Deleting a Watch during a Check** is safe: the job finds no Watch and is deleted.
 - **Two schedulers:** a run skips the Watches that another run has locked.
@@ -97,15 +107,17 @@ A job can arrive twice, late or out of order, and more than one scheduler can ru
 
 ## Alerts
 
-Each Change produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. No real email is sent yet.
+Each Change, and each Watch that becomes [Broken](#failures-and-broken-watches), produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. No real email is sent yet.
 
-- The check worker saves a row in `alerts` (Watch, type `change`, Change, created time, and the [state of sending](#retries)) in the same transaction as the Change, and notifies the Postgres channel `alerts`. A Change has at most one Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
+- The check worker saves a row in `alerts` (Watch, type `change` or `broken`, the Change or none, created time, and the [state of sending](#retries)) in the same transaction as the Change or the Broken status, and notifies the Postgres channel `alerts`. A Change has at most one Alert, and a Watch at most one `broken` Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
 - The `alert-sender` (`npm run start:alert-sender`, entry point `server/src/alert-sender.ts`) is a container from the same image as the API, with no port. It sends due Alerts, oldest first, when it starts, on each notification and on a backup timer. In one transaction it locks the oldest due Alert that nobody else holds, sends it, sets `sent_at` or records the failed attempt, and commits, so several senders can run.
 - A send that fails, or gets no answer in 5 seconds, is logged and [retried later](#retries), up to 5 attempts. The other Alerts are still sent.
 - A crash between sending and committing sends the email again. Only a failed send counts as an attempt, so an Alert that keeps causing a crash or a database error is retried without limit.
 - If its listening connection drops, the sender connects and listens again, then checks the table. On SIGTERM it finishes the current Alert and exits.
 - Deleting a Watch while its Alert is being sent waits for the send; the email may still go out.
-- The subject is `Peekaboo: a change on <host name>`. The email has an HTML and a plain-text copy with the old value, the new value and the page address. Page text and the address are escaped in the HTML, and only an `http` or `https` address is a link.
+- The email of a Change has the subject `Peekaboo: a change on <host name>`, and an HTML and a plain-text copy with the old value, the new value and the page address.
+- The email of a Broken Watch has the subject `Peekaboo: a Watch on <host name> has stopped`. It says that the page could not be checked 5 times in a row and checking has stopped, gives the reason, the last value (the Baseline) and the page address, and says to create a new Watch.
+- In both emails, page text and the address are escaped in the HTML, and only an `http` or `https` address is a link.
 - See the log with `docker compose logs alert-sender`. A changed file in `server/src` restarts it.
 
 Settings of the sender:
@@ -158,7 +170,7 @@ Its log says `Alert sending is paused`. A paused sender sends nothing and counts
 Pausing holds Alerts but does not delete them: all of them go out after unpausing. Remove wrong ones first. List the unsent Alerts:
 
 ```sh
-docker compose exec db psql -U peekaboo -d peekaboo -c "select a.id, a.created_at, a.watch_id, c.old_value, c.new_value from alerts a join changes c on c.id = a.change_id where a.sent_at is null order by a.created_at"
+docker compose exec db psql -U peekaboo -d peekaboo -c "select a.id, a.created_at, a.watch_id, a.type, c.old_value, c.new_value from alerts a left join changes c on c.id = a.change_id where a.sent_at is null order by a.created_at"
 ```
 
 Delete a wrong one by its ID. It is not created again:
@@ -210,7 +222,7 @@ A signed-in User creates a Watch, reads it back, confirms its value, lists their
 - Once the Watch is saved, a job `{"watchId": "<uuid>"}` goes on the `first-check` queue. If that fails, the Watch and its creation log row are removed again and the request gets 500 `reason: "first_check_not_queued"` (after 5 seconds at most). If the removal fails too, the answer is the same, the Pending Watch is logged and stays.
 - The worker takes jobs one at a time and reads the page with a plain request: redirects are followed, it gives up after 30 seconds, and it sends a Chrome `User-Agent`. The selector must match exactly one element. Its text loses `script` and `style` content; `<br>` and block elements (such as `div`, `p`, `li` and table parts) become spaces, inline tags add none; all whitespace, including the non-breaking space, collapses to one space; and the result is trimmed. `observedValue` then shows it while the Watch is still Pending. The value is stored only if the Watch is still Pending and has none.
 - A problem with the page leaves `observedValue` `null`, stores a `failureReason` (below) and drops the job without a retry; the Watch stays Pending. The free-text problem is logged. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes.
-- `failureReason` is `null` unless the first Check could not read a value. The first result wins, a value or a reason: once one is stored, a later job changes nothing.
+- `failureReason` is `null` unless the first Check could not read a value, or the Watch is [Broken](#failures-and-broken-watches), when it is the reason of the last Failure. For first Checks, the first result wins, a value or a reason: once one is stored, a later job changes nothing.
 
   | `failureReason` | When |
   |---|---|
@@ -257,7 +269,7 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look), and the Alert sender an invalid [setting of its own](#alerts).
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look) or [`CHECK_RETRY_DELAYS_SECONDS`](#failures-and-broken-watches), and the Alert sender an invalid [setting of its own](#alerts).
 
 `FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` of the queue of scheduled Checks. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
@@ -307,7 +319,7 @@ Stop the service first and move any `.env` file aside. The tests use ports 3000,
 
 GitHub Actions runs the type check, the build and all tests on a pull request, when it is opened and on each push to it ([workflow](.github/workflows/tests.yml)). A pull request that changes only Markdown files, `docs/` or `.claude/` is skipped. Nothing runs after a merge; to test a branch such as `main`, start the workflow by hand with `gh workflow run tests.yml --ref main`. A newer run for the same pull request or branch cancels the one in progress.
 
-The tests run in three groups at the same time, each on its own machine, so a run shows three checks and all of them must pass. A file goes to a group by its number: the number modulo 3, with the multiples of 3 in group 3. A new test file joins a group by its number, with no list to edit. The split does not weigh slow files, so rename a file only if one group gets much slower than the others. Each group is limited to 45 minutes.
+The tests run in six groups at the same time, each on its own machine, so a run shows six checks and all of them must pass. A file goes to a group by its number: the number modulo 6, with the multiples of 6 in group 6. A new test file joins a group by its number, with no list to edit. The split does not weigh slow files, so rename a file only if one group gets much slower than the others. Each group is limited to 45 minutes.
 
 The workflow reads a LocalStack CI token from the repository secret `LOCALSTACK_AUTH_TOKEN`.
 

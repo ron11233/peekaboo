@@ -5,15 +5,19 @@ import { Watch } from '../watches/watch.entity.js';
 // The Postgres notification channel that wakes the Alert sender.
 export const ALERT_CHANNEL = 'alerts';
 
-export type AlertType = 'change';
+export type AlertType = 'change' | 'broken';
 
 // A message for the User of a Watch, saved with what it tells about and sent later.
 @Entity('alerts')
 // One Alert per Change.
 @Unique(['changeId'])
+// One Broken Alert per Watch.
+@Index('IDX_alerts_broken', ['watchId'], { unique: true, where: `"type" = 'broken'` })
 // The sender takes the oldest unsent Alert.
 @Index('IDX_alerts_unsent', ['createdAt'], { where: `"sent_at" IS NULL` })
-@Check(`"type" IN ('change')`)
+@Check(`"type" IN ('change', 'broken')`)
+// A Change Alert tells about a Change, a Broken one has none.
+@Check(`("type" = 'change') = ("change_id" IS NOT NULL)`)
 export class Alert {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -29,12 +33,13 @@ export class Alert {
   @Column({ type: 'text' })
   type!: AlertType;
 
-  @ManyToOne(() => Change, { nullable: false, onDelete: 'CASCADE' })
+  @ManyToOne(() => Change, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'change_id' })
   change?: Change;
 
-  @Column({ name: 'change_id', type: 'uuid' })
-  changeId!: string;
+  // Null for a Broken Alert.
+  @Column({ name: 'change_id', type: 'uuid', nullable: true })
+  changeId!: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

@@ -1,10 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import type { AlertType } from './alert.entity.js';
+import { brokenEmail, type BrokenDetails } from './broken-email.js';
 import { changeEmail, type ChangeDetails } from './change-email.js';
 import { EmailSender } from './email-sender.js';
 
-type UnsentAlert = ChangeDetails & { id: string; watchId: string; attempts: number };
+// The details of the other type of Alert are null.
+type UnsentAlert = ChangeDetails & BrokenDetails & { id: string; watchId: string; attempts: number; type: AlertType };
 
 @Injectable()
 export class AlertSenderService {
@@ -33,10 +36,11 @@ export class AlertSenderService {
       await this.dataSource.transaction(async (manager) => {
         // The User's email as it is now.
         [alert] = await manager.query(
-          `SELECT a.id, a.watch_id AS "watchId", a.attempts, u.email AS "to", w.page_address AS "pageAddress",
-             c.old_value AS "oldValue", c.new_value AS "newValue"
+          `SELECT a.id, a.watch_id AS "watchId", a.type, a.attempts, u.email AS "to", w.page_address AS "pageAddress",
+             c.old_value AS "oldValue", c.new_value AS "newValue",
+             w.failure_reason AS "failureReason", w.baseline AS "lastValue"
            FROM alerts a
-           JOIN changes c ON c.id = a.change_id
+           LEFT JOIN changes c ON c.id = a.change_id
            JOIN watches w ON w.id = a.watch_id
            JOIN users u ON u.id = w.user_id
            WHERE a.sent_at IS NULL AND a.set_aside_at IS NULL
@@ -47,7 +51,7 @@ export class AlertSenderService {
           [failed],
         );
         if (!alert) return;
-        const email = changeEmail(alert);
+        const email = alert.type === 'broken' ? brokenEmail(alert) : changeEmail(alert);
         try {
           await this.email.send(email);
         } catch (error) {

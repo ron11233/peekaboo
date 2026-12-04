@@ -16,7 +16,7 @@
 // R8  the second look is a delayed job {watchId, dueAt, secondLook: true} on the same queue: nothing
 //     is recorded before it, and the worker is free meanwhile
 // R9  a job whose secondLook is not true is dropped with a warning
-// R10 an unreadable second look records nothing and the job is deleted
+// R10 an unreadable second look records one "failed" Check and the job is deleted
 // R11 a Change is recorded only with a newly inserted Check: a second delivery changes nothing
 // R12 a second-look job for a Watch that is gone or not Active records nothing and is deleted
 // R13 the result waits for a lock on the Watch and uses the Baseline and status read under it
@@ -246,7 +246,7 @@ test('[R5] a third value on the second look is the Change and the new Baseline',
   assert.deepEqual(await valuesOfWatch(id), { baseline: 'value B', observed: 'value B' });
 });
 
-test('[R10][R16] an unreadable second look records nothing and the job is deleted; an unreadable first look has no second look', async () => {
+test('[R10][R16] an unreadable second look records one "failed" Check and the job is deleted; an unreadable first look has no second look', async () => {
   await fresh();
   const unreadable = await watchOnPage('<p>no such element</p>', 'old');
   const vanishes = await watchShowing('new', 'old');
@@ -262,7 +262,7 @@ test('[R10][R16] an unreadable second look records nothing and the job is delete
   await requestSeen(fails.page);
   await waitForPlainQueueEmpty();
   for (const { id } of [unreadable, vanishes, fails]) {
-    assert.deepEqual(await checksOf(id), []);
+    assert.deepEqual((await checksOf(id)).map((check) => check.result), ['failed']);
     assert.deepEqual(await changesOf(id), []);
     assert.deepEqual(await valuesOfWatch(id), { baseline: 'old', observed: 'old' });
   }
