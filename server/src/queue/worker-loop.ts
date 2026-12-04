@@ -3,7 +3,8 @@ import type { Job, SqsQueue } from './sqs-queue.js';
 
 // Takes jobs from the queue one at a time until SIGTERM or SIGINT, which finish the current job.
 // `handle` returns when the job is done and can be deleted. It throws on our own errors, so that the
-// job stays on the queue and comes back after the visibility timeout.
+// job stays on the queue and comes back after the visibility timeout. The queue counts the deliveries
+// and moves a job that used them all to its dead-letter queue.
 export async function runWorkerLoop(queue: SqsQueue, handle: (body: string) => Promise<void>, logger: Logger) {
   const stopping = new AbortController();
   process.on('SIGTERM', () => stopping.abort());
@@ -24,7 +25,7 @@ export async function runWorkerLoop(queue: SqsQueue, handle: (body: string) => P
         await handle(job.body);
         await queue.delete(job);
       } catch (error) {
-        logger.error(`Job failed, it will be delivered again: ${error instanceof Error ? error.stack : error}`);
+        logger.error(`Job failed and was not deleted: ${error instanceof Error ? error.stack : error}`);
       }
     } catch (error) {
       // The queue cannot be reached, for example while LocalStack restarts. Try again soon.
