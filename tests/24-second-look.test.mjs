@@ -32,7 +32,7 @@ import {
   cleanup, composeArgs, composeOk, inspect, logs, run, sleep, sql, trySql, waitFor, withSettings,
 } from './helpers.mjs';
 import {
-  LONG_POLL_LEFTOVER, closeQueueClient, getWatch, html, setPage, shopRequests, startFirstCheckStack,
+  PLAIN_POLL_LEFTOVER, closeQueueClient, getWatch, html, setPage, shopRequests, startFirstCheckStack,
   watchRow, withShop,
 } from './first-check-helpers.mjs';
 import {
@@ -61,7 +61,7 @@ const quiet = () =>
   (quietStack ??= (async () => {
     await startFirstCheckStack();
     await composeOk(['stop', 'scheduler', 'check-worker'], { files: withShop() });
-    await sleep(LONG_POLL_LEFTOVER);
+    await sleep(PLAIN_POLL_LEFTOVER);
   })());
 
 after(async () => {
@@ -81,7 +81,7 @@ async function stopWorker() {
   running = undefined;
   await composeOk(['stop', 'check-worker'], { files: withShop() });
   // A long poll that the stopped worker left open would still take the next job.
-  await sleep(LONG_POLL_LEFTOVER);
+  await sleep(PLAIN_POLL_LEFTOVER);
 }
 
 // Recreates the check worker with this value of the setting; null leaves the setting out.

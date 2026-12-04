@@ -1,8 +1,22 @@
 # Added by the first Check tests only (ticket #56): `-f compose.yaml -f tests/compose.fake-shop.yaml`.
 # The worker reaches the shop as http://fake-shop:8080/..., the tests set its pages on 127.0.0.1:8081.
+# The tests that use it also start the services from the code the image has already built, instead
+# of compiling again at each start. The startup and watch tests keep compose.yaml's own commands.
 services:
+  api:
+    command: ['node', 'dist/main.js']
+  worker:
+    command: ['node', 'dist/worker.js']
+  scheduler:
+    command: ['node', 'dist/scheduler.js']
+  check-worker:
+    command: ['node', 'dist/check-worker.js']
+  alert-sender:
+    command: ['node', 'dist/alert-sender.js']
   fake-shop:
     image: node:24-alpine
+    # Without it Node ignores the stop signal, and every `down` waits 10 seconds.
+    init: true
     command: ['node', '/app/server.mjs']
     volumes:
       # Relative to the project directory, which is the one of compose.yaml.

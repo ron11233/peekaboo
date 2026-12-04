@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PurgeQueueCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { signIn } from './auth-helpers.mjs';
-import { LONG_POLL_LEFTOVER, startFirstCheckStack, withShop } from './first-check-helpers.mjs';
+import { PLAIN_POLL_LEFTOVER, startFirstCheckStack, withShop } from './first-check-helpers.mjs';
 import {
   composeArgs, composeOk, inspect, logs, run, sleep, sql, trySql, waitFor, withSettings,
 } from './helpers.mjs';
@@ -77,7 +77,7 @@ export const quietStack = () =>
   (quiet ??= (async () => {
     await startedStack();
     await composeOk(['stop', 'scheduler', 'check-worker'], { files: withShop() });
-    await sleep(LONG_POLL_LEFTOVER);
+    await sleep(PLAIN_POLL_LEFTOVER);
   })());
 
 export const stopSender = () => composeOk(['stop', SENDER], { files: withShop() });

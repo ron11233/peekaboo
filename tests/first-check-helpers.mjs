@@ -35,6 +35,11 @@ export async function startFirstCheckStack() {
 // Recreates one service with changed settings, then restores it with `restore` afterwards.
 export async function withServiceSettings(service, settings, body) {
   await withSettings(service, settings, async (files) => {
+    // The replacement starts within a second, so wait out the old check worker's long poll first.
+    if (service === 'check-worker') {
+      await composeOk(['stop', service], { files: withShop() });
+      await sleep(PLAIN_POLL_LEFTOVER);
+    }
     await composeOk(['up', '-d', '--no-deps', '--force-recreate', service], { files: withShop(files) });
     await body();
   });
@@ -45,6 +50,8 @@ export const startWorker = () => composeOk(['start', 'worker'], { files: withSho
 // A long poll lasts at most 20 seconds. One that a stopped worker left open on the queue would
 // still take the next job and let it vanish for the visibility timeout (2 minutes).
 export const LONG_POLL_LEFTOVER = 21_000;
+// The same for the check worker, whose long poll of the plain-check queue lasts at most 5 seconds.
+export const PLAIN_POLL_LEFTOVER = 6_000;
 
 // Runs `body` while the worker is stopped, so that jobs wait on the queue.
 export async function withWorkerStopped(body) {

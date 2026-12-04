@@ -25,7 +25,7 @@ import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
 import { cleanup, composeOk, inspect, logs, sleep, sql, trySql, waitFor, withSettings } from './helpers.mjs';
 import {
-  LONG_POLL_LEFTOVER, closeQueueClient, html, setPage, startFirstCheckStack, withServiceSettings, withShop,
+  PLAIN_POLL_LEFTOVER, closeQueueClient, html, setPage, startFirstCheckStack, withServiceSettings, withShop,
 } from './first-check-helpers.mjs';
 import {
   ago, checksOf, clearSchedulerRecord, closeSchedulerQueueClient, dueText, idOf,
@@ -43,7 +43,7 @@ const quiet = () =>
     await started();
     await composeOk(['stop', 'scheduler', 'check-worker'], { files: withShop() });
     // A long poll that the stopped worker left open would still take the next job.
-    await sleep(LONG_POLL_LEFTOVER);
+    await sleep(PLAIN_POLL_LEFTOVER);
   })());
 
 let busyStack;
