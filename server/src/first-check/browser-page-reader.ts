@@ -11,8 +11,8 @@ const POLL_MS = 100;
 // A single look takes milliseconds. This much is given to the last one even when the time is up.
 const LAST_LOOK_MS = 1_000;
 
-// A page that cannot be reached or does not load in time. Anything else, also a crash and anything
-// unrecognised, is our own error.
+// A page that cannot be reached or does not load in time. Apart from a download (see `readIn`),
+// anything else, also a crash and anything unrecognised, is our own error.
 const isPageProblem = (error: unknown): error is Error =>
   error instanceof errors.TimeoutError || (error instanceof Error && error.message.includes('net::ERR_'));
 
@@ -76,6 +76,10 @@ async function readIn(page: Page, address: string, selector: string): Promise<Te
     if (reason) return { ok: false, reason, problem: `the page answered ${response.status()}` };
     await page.waitForLoadState('load', { timeout: timeLeft() });
   } catch (error) {
+    // A file that the browser would save instead of showing: there is no element in it.
+    if (error instanceof Error && error.message.includes('Download is starting')) {
+      return { ok: false, reason: 'element_not_found', problem: 'the browser treats the address as a download' };
+    }
     if (!isPageProblem(error)) throw error;
     return { ok: false, reason: 'unreachable', problem: `the page could not be read: ${error.message}` };
   }

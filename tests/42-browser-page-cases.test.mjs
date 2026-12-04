@@ -5,6 +5,7 @@
 // R4  an element with display: contents is visible, unless it is not displayed
 // R5  a page that moves to another address by script is read there
 // R6  a script that never ends does not block the worker
+// R7  an address that the browser treats as a download is element_not_found, with no retry
 // R17 the worker as compose.yaml starts it, stopped during a browser read, finishes the job and exits
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
@@ -61,6 +62,30 @@ test('[R6] a page whose script never ends after load is element_not_found, and t
   await assertOutcome({ markup: endless }, undefined, 'element_not_found', 'endless script');
   assert.ok(Date.now() - asked < 60_000, 'the endless script held the worker for too long');
   await assertOutcome({ markup: scripted('', addElement('still working')) }, 'still working', undefined, 'the next page');
+});
+
+test('[R7] an address that the browser treats as a download is element_not_found at once, with no reading_method', async () => {
+  await started();
+  const file = (name, headers) => ({ name, answers: [{ headers, body: 'not a page' }] });
+  const typed = (type) => file(type, { 'content-type': type });
+  const attached = { 'content-disposition': 'attachment; filename="page.html"' };
+  const target = await setAnswers([{ headers: { 'content-type': 'application/zip' }, body: 'not a page' }]);
+  const cases = [
+    typed('application/pdf'),
+    typed('application/zip'),
+    typed('application/octet-stream'),
+    typed('text/csv'),
+    file('an attachment', attached),
+    { name: 'a redirect to a file', answers: [{ status: 302, headers: { location: `/${target.path}` } }] },
+    // The plain request gets a page without the element, only the browser gets the file.
+    { name: 'a file for the browser only', answers: [{ body: '<p>nothing</p>' }, { headers: attached, body: 'file' }] },
+  ];
+  // Waiting for an empty queue also shows that no job is left to be tried again.
+  for (const { one, page, row } of await outcomesOf(cases)) {
+    assertReason(row, 'element_not_found', one.name);
+    assert.equal(await requestCount(page.path), 2, `${one.name}: not one plain request and one browser load`);
+  }
+  await assertOutcome({ markup: filled('after the files') }, 'after the files', undefined, 'the next page');
 });
 
 // The other tests run the built worker directly (compose.fake-shop.yaml). This one runs the command

@@ -157,6 +157,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 ### Reading pages
 - Browser reading returns the element's rendered visible text. An element that is not displayed or is `visibility: hidden` counts as empty, and every match of the selector counts, hidden ones too. The selector is standard CSS and is not applied inside iframes or shadow DOM.
 - The browser waits for the page to load, then for the network to be quiet (at most 10 seconds), then up to 5 seconds for one visible element with text; 30 seconds in total. Very late content is missed.
+- An address that the browser treats as a download, not as a page, is a problem with the page: `element_not_found`.
 - The browser runs as an unprivileged user with the Chromium sandbox off. This is a risk to settle before any public deployment.
 - Plain reading returns the element's text without script and style content, and may include hidden text. Both collapse whitespace and trim. Values over 2,000 characters are refused at creation (proposed).
 - Failure classification (rules proposed):
