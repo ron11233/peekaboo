@@ -25,7 +25,7 @@ jobs:
       # A failure in one group must not hide the results of the others.
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5]
+        group: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -43,7 +43,7 @@ jobs:
         working-directory: server
       - run: npm run build
         working-directory: server
-      # A file goes to a group by its number: number mod 5, where the multiples of 5 are group 5.
+      # A file goes to a group by its number: number mod 6, where the multiples of 6 are group 6.
       # A new file joins a group by its number, with no list to edit, and new tickets are spread
       # across the groups. This does not weigh slow files, so move one by renaming only if a
       # group gets much slower than the others.
@@ -54,8 +54,8 @@ jobs:
           for f in tests/*.test.mjs; do
             n=$(basename "$f" | cut -d- -f1)
             [[ "$n" =~ ^[0-9]+$ ]] || { echo "$f does not start with a number"; exit 1; }
-            g=$(( 10#$n % 5 ))
-            [ "$g" -eq 0 ] && g=5
+            g=$(( 10#$n % 6 ))
+            [ "$g" -eq 0 ] && g=6
             [ "$g" = "$GROUP" ] && files="$files $f"
           done
           # With no files, node --test would run every file.
