@@ -8,7 +8,7 @@
 //   alerts                  type 'broken' with a null change_id, at most one per Watch
 import assert from 'node:assert/strict';
 import { purgePlainQueue, quietStack } from './alert-helpers.mjs';
-import { LONG_POLL_LEFTOVER, html, setPage, shopRequests, watchRow, withShop } from './first-check-helpers.mjs';
+import { PLAIN_POLL_LEFTOVER, html, setPage, shopRequests, watchRow, withShop } from './first-check-helpers.mjs';
 import { composeOk, sleep, sql, waitFor, withSettings } from './helpers.mjs';
 import {
   checksOf, idOf, insertWatch, resetState, sendPlainJob, waitForPlainQueueEmpty,
@@ -35,7 +35,7 @@ export async function stopCheckWorker() {
   if (!alive) return;
   await composeOk(['stop', 'check-worker'], { files: withShop() });
   // A long poll that the stopped worker left open would still take the next job.
-  await sleep(LONG_POLL_LEFTOVER);
+  await sleep(PLAIN_POLL_LEFTOVER);
   alive = false;
 }
 

@@ -34,7 +34,7 @@ import {
   waitForHealth, withSettings,
 } from './helpers.mjs';
 import {
-  LONG_POLL_LEFTOVER, closeQueueClient, createWatchOn, html, sendJob, setPage, shopRequests,
+  PLAIN_POLL_LEFTOVER, closeQueueClient, createWatchOn, html, sendJob, setPage, shopRequests,
   startFirstCheckStack, waitForQueueEmpty, watchRow, withShop,
 } from './first-check-helpers.mjs';
 import {
@@ -66,7 +66,7 @@ const quiet = () =>
     await startFirstCheckStack();
     await composeOk(['stop', 'scheduler', 'check-worker'], { files: withShop() });
     // A long poll that the stopped worker left open would still take the next job.
-    await sleep(LONG_POLL_LEFTOVER);
+    await sleep(PLAIN_POLL_LEFTOVER);
   })());
 
 // How many check workers run; undefined after a failed change.
@@ -79,14 +79,14 @@ async function setWorkers(count) {
   if (count === 0) {
     await composeOk(['stop', 'check-worker'], { files: withShop() });
     // The stopped worker may have left a long poll open, which would still take the next job.
-    await sleep(LONG_POLL_LEFTOVER);
+    await sleep(PLAIN_POLL_LEFTOVER);
   } else {
     await withSettings('check-worker', { SECOND_LOOK_DELAY_SECONDS: String(SECOND_LOOK_SECONDS) }, (files) =>
       composeOk(['up', '-d', '--no-deps', '--scale', `check-worker=${count}`, 'check-worker'], { files: withShop(files) }));
     await waitFor(`${count} check worker(s) to start`, async () =>
       (await logs('check-worker')).split('\n').filter((line) => line.includes('Worker started')).length >= count, 90_000);
     // So may a worker that was just removed: wait before the next job is sent.
-    if (before === undefined || before > count) await sleep(LONG_POLL_LEFTOVER);
+    if (before === undefined || before > count) await sleep(PLAIN_POLL_LEFTOVER);
     // Proof that jobs are taken, so that no test's job waits while a worker still starts.
     const warm = await insertWatch({ address: (await setPage(shop('warm'))).address, baseline: 'warm' });
     await sendPlainJob(await jobFor(warm));
