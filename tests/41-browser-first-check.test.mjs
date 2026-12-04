@@ -186,6 +186,20 @@ test('[R4][R7] an element that is hidden is element_not_found, while a visible o
   await assertBrowserReasons(cases);
 });
 
+test('[R4][R7] a visible and a hidden element for one selector are several matches: element_not_found', async () => {
+  await started();
+  const both = (hidden) => `<p class="t">19.99</p><p class="t" ${hidden}>25.00</p>`;
+  // The same two elements are read once the page has removed the hidden one.
+  await assertBrowserValues([
+    one('the hidden one removed', scripted(both('hidden'), `document.querySelector('.t[hidden]').remove();`), '19.99', '.t'),
+  ]);
+  await assertBrowserReasons([
+    missing('the other not displayed', html(both('style="display:none"')), '.t'),
+    missing('the other invisible', html(both('style="visibility:hidden"')), '.t'),
+    missing('both added by a script', scripted('', `document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(both('hidden'))});`), '.t'),
+  ]);
+});
+
 test('[R4][R7] the selector is standard CSS: no shadow DOM, no iframes, and one the browser rejects is element_not_found', async () => {
   await started();
   await assertBrowserValues([
@@ -229,10 +243,11 @@ test('[R5] the browser waits for a request that is still running, up to 10 secon
 
 test('[R5] the browser waits for the page to load, however long within its limit', async () => {
   await started();
-  // Longer than the settle and the look together.
-  const image = await setAnswers([{ delayMs: 18_000 }]);
+  // Longer than the settle and the look together. A frame holds back "load", also once the browser
+  // loads no images.
+  const frame = await setAnswers([{ delayMs: 18_000 }]);
   await assertBrowserValues([
-    one('filled on load', scripted(`<img src="/${image.path}"><div id="t"></div>`,
+    one('filled on load', scripted(`<iframe src="/${frame.path}"></iframe><div id="t"></div>`,
       `addEventListener('load', () => { ${setText('loaded')} });`), 'loaded'),
   ]);
 });
@@ -260,10 +275,9 @@ test('[R6] load, settle and look end after 30 seconds in total', async () => {
   await started();
   // The page loads after 24 s and never goes quiet. Without the total limit, the settle and the look
   // would last until about 39 s and find the element added at 33 s.
-  const image = await setAnswers([{ delayMs: 24_000 }]);
+  const frame = await setAnswers([{ delayMs: 24_000 }]);
   await assertBrowserReasons([
-    // The first answer is the plain request, which does not load images.
-    missing('slow and busy', scripted(`<img src="/${image.path}">`, `${BUSY} ${later(33_000, addElement('too late'))}`)),
+    missing('slow and busy', scripted(`<iframe src="/${frame.path}"></iframe>`, `${BUSY} ${later(33_000, addElement('too late'))}`)),
   ]);
 });
 
@@ -299,7 +313,7 @@ test('[R7][R6] a page that the browser cannot reach, or that has not loaded with
     thenAnswer('no answer', { hang: true }, 'unreachable'),
     {
       name: 'a part that never loads', reason: 'unreachable',
-      markup: html(`<p>nothing</p><img src="/${hanging.path}">`),
+      markup: html(`<p>nothing</p><iframe src="/${hanging.path}"></iframe>`),
     },
     { name: 'a redirect loop', reason: 'unreachable', address: `${STEP_SHOP}/${loop}` },
   ];
