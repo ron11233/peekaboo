@@ -25,6 +25,18 @@ export function isValidSelector(selector: string): boolean {
   }
 }
 
+// The last steps of both reading methods: what an element's text is worth.
+export function resultOfText(raw: string): TextResult {
+  // \s includes the non-breaking space. PostgreSQL cannot store a NUL character.
+  const text = raw.replaceAll('\0', '').replace(/\s+/g, ' ').trim();
+  if (!text) return { ok: false, reason: 'element_not_found', problem: 'the element has no text' };
+  // Counted in code points, like PostgreSQL's char_length.
+  if ([...text].length > MAX_VALUE_LENGTH) {
+    return { ok: false, reason: 'value_too_long', problem: `the text is longer than ${MAX_VALUE_LENGTH} characters` };
+  }
+  return { ok: true, text };
+}
+
 // The text of the one element that the selector matches in the page.
 export function textOfElement(page: string, selector: string): TextResult {
   // The parser builds the same tree as a browser (for example an implied <tbody>).
@@ -44,12 +56,5 @@ export function textOfElement(page: string, selector: string): TextResult {
   element.find(SEPARATORS).each((_, found) => {
     $(found).before(' ').after(' ');
   });
-  // \s includes the non-breaking space. PostgreSQL cannot store a NUL character.
-  const text = (element.is('script, style') ? '' : element.text()).replaceAll('\0', '').replace(/\s+/g, ' ').trim();
-  if (!text) return { ok: false, reason: 'element_not_found', problem: 'the element has no text' };
-  // Counted in code points, like PostgreSQL's char_length.
-  if ([...text].length > MAX_VALUE_LENGTH) {
-    return { ok: false, reason: 'value_too_long', problem: `the text is longer than ${MAX_VALUE_LENGTH} characters` };
-  }
-  return { ok: true, text };
+  return resultOfText(element.is('script, style') ? '' : element.text());
 }

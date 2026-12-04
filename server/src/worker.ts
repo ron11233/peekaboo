@@ -2,6 +2,7 @@ import { Logger, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DatabaseModule } from './database/database-module.js';
+import { BrowserPageReader } from './first-check/browser-page-reader.js';
 import { FirstCheckQueue } from './first-check/first-check-queue.js';
 import { FirstCheckQueueModule } from './first-check/first-check-queue.module.js';
 import { FirstCheckService } from './first-check/first-check.service.js';
@@ -10,7 +11,7 @@ import { Watch } from './watches/watch.entity.js';
 
 @Module({
   imports: [DatabaseModule, TypeOrmModule.forFeature([Watch]), FirstCheckQueueModule.register()],
-  providers: [FirstCheckService],
+  providers: [FirstCheckService, BrowserPageReader],
 })
 class WorkerModule {}
 

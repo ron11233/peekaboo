@@ -9,7 +9,7 @@
     "build": "nest build",
     "typecheck": "tsc --noEmit",
     "start:dev": "nest start --watch",
-    "start:worker:dev": "nest start --watch --entryFile worker",
+    "start:worker:dev": "exec nest start --watch --entryFile worker --no-shell",
     "start:scheduler": "nest start --entryFile scheduler",
     "start:check-worker": "nest start --entryFile check-worker",
     "start:alert-sender": "nest start --entryFile alert-sender",
@@ -28,6 +28,7 @@
     "cheerio": "^1.2.0",
     "google-auth-library": "^11.3.4",
     "pg": "^8.23.1",
+    "playwright": "1.65.2",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "typeorm": "^1.1.3"
