@@ -1,7 +1,9 @@
 import type { FailureReason } from '../watches/failure-reason.js';
+import { isPageProblem } from './fetch-errors.js';
 import { textOfElement, type TextResult } from './page-text.js';
 
-// Reads the text of one element of a page. `problem` is free text for the logs.
+// Reads the text of one element of a page. `problem` is free text for the logs. Throws on our own
+// errors.
 export type ReadPage = (address: string, selector: string) => Promise<TextResult>;
 
 // Kept as one constant: plain requests look like a current Chrome. Update it by hand now and then.
@@ -41,8 +43,9 @@ export const readPagePlain: ReadPage = async (address, selector) => {
     }
     page = decode(await response.arrayBuffer(), response.headers.get('content-type'));
   } catch (error) {
+    if (!isPageProblem(error)) throw error;
     // Whatever the cause (DNS, refused connection, TLS, redirect loop, time limit), the page cannot be reached.
-    return { ok: false, reason: 'unreachable', problem: `the page could not be read: ${error instanceof Error ? error.message : error}` };
+    return { ok: false, reason: 'unreachable', problem: `the page could not be read: ${(error as Error).message}` };
   }
   return textOfElement(page, selector);
 };

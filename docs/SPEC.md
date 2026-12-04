@@ -148,7 +148,9 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - Equal to the Baseline on either look: reset the failure count and change nothing else.
 - Page problem on either look: increase the failure count and retry after 15 minutes, 1 hour, 4 hours, then 12 hours, counted from when the Failure is saved. The fifth consecutive Failure makes the Watch Broken, stores its reason, clears the next due time and creates an Alert. The reason is shown to the User only once the Watch is Broken. A value over 2,000 characters on a scheduled Check is a Failure too (`value_too_long`).
 - `CHECK_RETRY_DELAYS_SECONDS` sets the four waits: default `900,3600,14400,43200`, each from 0 to 86400.
-- Our own errors save nothing. The job is redelivered up to 3 times (proposed), then dead-lettered with an alarm. Unrecognised errors count as our own (proposed).
+- Our own errors save nothing. The job is redelivered up to 3 times, 2 minutes apart, then dead-lettered with an alarm: `first-check` jobs to `first-check-dead`, `plain-check` jobs to `plain-check-dead`. This applies to first Checks and to both looks of a scheduled Check; a second look is a job with tries of its own. Unrecognised errors count as our own.
+- Errors are told apart by kind. While a page is requested and downloaded, a failed request, a broken download and a timeout are problems with the page; anything else is our own error.
+- The queue counts deliveries, so a worker that stops while holding a job uses up one. A dead-lettered job is kept for 14 days and nothing sends it again. A scheduled Watch stays Active and is checked at the next interval; after a first Check it stays Pending with no value and no reason.
 - Job visibility timeout is 2 minutes.
 
 ### Reading pages
@@ -240,6 +242,8 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - A page that always crashes a worker never becomes Broken.
 - If a plain request returns placeholder text, the User cannot ask for the browser method.
 - If our own error stops a first Check, the User sees only a timeout.
+- If our own network is down, requests fail like unreachable pages and count against Watches.
+- An error of our own that lasts about 8 minutes sets jobs aside.
 - PostgreSQL is a single point of failure.
 
 ### Build order

@@ -56,7 +56,19 @@ Without a valid token the start command stops, and the `localstack` log says `Li
 
 ## Local queue
 
-The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the queues `first-check` and `plain-check` (a job that was taken and not deleted comes back after 2 minutes). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
+The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the job queues `first-check` and `plain-check` (a job that was taken and not deleted comes back after 2 minutes) and their [dead-letter queues](#jobs-set-aside). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
+
+## Jobs set aside
+
+An error of our own (for example the database refuses a save) saves nothing and does not count against the Watch. The job stays on its queue and comes back after 2 minutes. It is delivered 4 times in all; about 8 minutes after the first, the queue moves it to `first-check-dead` or `plain-check-dead`. A worker that stops while holding a job uses up one delivery. A second look is a job of its own, with 4 deliveries of its own.
+
+A page problem is not an error of our own. While a page is requested and downloaded, only a failed request, a broken download and the 30-second limit are the page's; any other error is ours (`isPageProblem` in `server/src/first-check/fetch-errors.ts`).
+
+A job set aside is kept for 14 days, locally only until LocalStack restarts, and nothing sends it again. A scheduled Watch stays Active and is checked at the next interval. After a first Check the Watch stays Pending, with no value and no reason. To count the jobs set aside (use `plain-check-dead` for the other queue):
+
+```sh
+docker compose exec localstack awslocal sqs get-queue-attributes --queue-url http://localhost:4566/000000000000/first-check-dead --attribute-names ApproximateNumberOfMessages
+```
 
 ## Worker
 
@@ -86,7 +98,7 @@ If the page cannot be read on the second look, it is a [Failure](#failures-and-b
 
 ## Failures and Broken Watches
 
-A scheduled Check that cannot read the page, on either look, records one Check `failed` with its [reason](#watches) and adds 1 to `watches.failure_count`. A value over 2,000 characters is such a Failure (`value_too_long`). A recorded `unchanged` or `changed` Check sets the count back to 0. A skipped late first look, our own errors and the first Check of a Pending Watch don't count.
+A scheduled Check that cannot read the page, on either look, records one Check `failed` with its [reason](#watches) and adds 1 to `watches.failure_count`. A value over 2,000 characters is such a Failure (`value_too_long`). A recorded `unchanged` or `changed` Check sets the count back to 0. A skipped late first look, [our own errors](#jobs-set-aside) and the first Check of a Pending Watch don't count.
 
 After the 1st to 4th Failure in a row, the Watch is due again 15 minutes, 1 hour, 4 hours and 12 hours after the Failure is saved (database time), in place of the due time the scheduler had set.
 
@@ -221,7 +233,7 @@ A signed-in User creates a Watch, reads it back, confirms its value, lists their
 - Limits: a User with 20 Pending or Active Watches gets 429 `reason: "watch_limit_reached"`; a User who made 10 creations in the last hour gets 429 `reason: "creation_rate_limited"` (reported first if both apply). Deleting a Watch does not give its creation back. Creations are logged in `watch_creations`; the limits are constants in `server/src/watches/creation-limits.ts`.
 - Once the Watch is saved, a job `{"watchId": "<uuid>"}` goes on the `first-check` queue. If that fails, the Watch and its creation log row are removed again and the request gets 500 `reason: "first_check_not_queued"` (after 5 seconds at most). If the removal fails too, the answer is the same, the Pending Watch is logged and stays.
 - The worker takes jobs one at a time and reads the page with a plain request: redirects are followed, it gives up after 30 seconds, and it sends a Chrome `User-Agent`. The selector must match exactly one element. Its text loses `script` and `style` content; `<br>` and block elements (such as `div`, `p`, `li` and table parts) become spaces, inline tags add none; all whitespace, including the non-breaking space, collapses to one space; and the result is trimmed. `observedValue` then shows it while the Watch is still Pending. The value is stored only if the Watch is still Pending and has none.
-- A problem with the page leaves `observedValue` `null`, stores a `failureReason` (below) and drops the job without a retry; the Watch stays Pending. The free-text problem is logged. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes.
+- A problem with the page leaves `observedValue` `null`, stores a `failureReason` (below) and drops the job without a retry; the Watch stays Pending. The free-text problem is logged. An error of our own (for example the database is down) leaves the job on the queue, and it comes back after 2 minutes, until it is [set aside](#jobs-set-aside).
 - `failureReason` is `null` unless the first Check could not read a value, or the Watch is [Broken](#failures-and-broken-watches), when it is the reason of the last Failure. For first Checks, the first result wins, a value or a reason: once one is stored, a later job changes nothing.
 
   | `failureReason` | When |
