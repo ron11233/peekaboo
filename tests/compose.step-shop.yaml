@@ -1,0 +1,11 @@
+# Added by the browser tests only (ticket #19), next to compose.fake-shop.yaml. The worker reaches
+# this shop as http://step-shop:8080/..., the tests set its pages on 127.0.0.1:8082.
+services:
+  step-shop:
+    image: node:24-alpine
+    init: true
+    command: ['node', '/app/server.mjs']
+    volumes:
+      - ./tests/step-shop:/app:ro
+    ports:
+      - '127.0.0.1:8082:8080'
