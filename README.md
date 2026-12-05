@@ -86,11 +86,12 @@ Only public internet addresses are read, on any port; the ranges are in `server/
 - Each of the two browser workers has a small proxy of its own (`server/src/network/browser-proxy.ts`), listening on `127.0.0.1` on a random port. The browser sends everything through it, `localhost` included, and the proxy applies the same check. WebRTC is limited to what goes through the proxy.
 - A refused page, redirects included, is `address_not_allowed`. A refused part of a page (script, image, `fetch`, WebSocket) is blocked and the page is still read.
 
-**How a name is looked up.** Node's own lookup has only two threads for slow names, shared with the database and the queue, and cannot be cancelled. So the check asks DNS first, in a way that uses no thread (2 seconds, then once more for 4; Create Watch waits at most 5). Names that are slow to look up therefore delay neither other names nor the service.
+**How a name is looked up.** Node's own lookup has only two threads for slow names, shared with the database and the queue, and cannot be cancelled. So the check asks DNS first, in a way that uses no thread, and gives that up after 3 seconds (a question unanswered after 1 is asked again). Names that DNS gives addresses for therefore wait for no other name.
 
-- Only a name that DNS says it does not know goes on to Node's lookup, which also reads the hosts file. These run one at a time, and one that has waited 5 seconds for its turn is given up.
+- A name that DNS gives no address for (unknown, a failure or no answer in time) goes on to Node's lookup, which also reads the hosts file. These run one at a time, and one that has waited 5 seconds for its turn is given up. So while names that are slow or unknown keep arriving, a name that only the hosts file knows may be accepted by Create Watch (which waits at most 5 seconds); reading it still checks it.
 - `localhost` and names under it are refused without a lookup.
-- So for a name that is both in DNS and in the hosts file, DNS counts.
+- For a name that is both in DNS and in the hosts file, DNS counts.
+- Every address of a name is checked, and a connection then gets only those of a kind the machine has: on one without IPv6, as the Compose containers are, no IPv6 address.
 
 `ALLOWED_INTERNAL_HOSTS` is for tests only: a comma-separated list of host names (any letter case) that are not checked, on any port. It is unset by default, and `compose.yaml` does not set it; the tests add their fake shops with it (`tests/compose.fake-shop.yaml`). The API, the worker and both check workers log a warning when it is set, and refuse to start if it is set while `NODE_ENV` is `production`.
 

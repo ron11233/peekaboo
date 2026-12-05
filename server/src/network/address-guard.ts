@@ -5,20 +5,21 @@
 // Node's own lookup (`dns.lookup`) runs on a small pool of threads, which only two lookups may use at
 // once and which cannot be cancelled, and the database and the queue need it too. A name that a page
 // or a User chose can take very long. So DNS is asked first, in a way that uses no thread and has a
-// time limit. Only a name that DNS does not know goes on to `dns.lookup`, which also reads the hosts
-// file, and only one at a time.
+// time limit. Only a name that DNS gives no address for goes on to `dns.lookup`, which also reads the
+// hosts file, and only one at a time.
 import dns, { type LookupAddress, type LookupOptions } from 'node:dns';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { networkInterfaces } from 'node:os';
 
 const SETTING = 'ALLOWED_INTERNAL_HOSTS';
 // For the lookup at creation.
 const CREATION_LOOKUP_MS = 5_000;
-// For a question to DNS: 2 seconds, then once more for 4.
-const DNS_OPTIONS = { timeout: 2_000, tries: 2 };
+// For asking DNS: a question unanswered after a second is asked again, and all is given up after 3,
+// which leaves creation time for `dns.lookup`.
+const DNS_OPTIONS = { timeout: 1_000, tries: 2 };
+const DNS_MS = 3_000;
 // For the wait of a connection for its turn to use `dns.lookup`.
 const TURN_MS = 5_000;
-// What DNS answers for a name, or a kind of address, that it does not have.
-const NOT_IN_DNS = ['ENOTFOUND', 'ENODATA'];
 // These names always stand for this machine (RFC 6761).
 const LOCAL_NAME = /(^|\.)localhost\.?$/i;
 
@@ -62,19 +63,27 @@ export class LookupFault extends Error {
   }
 }
 
-// The addresses that DNS has for a name, IPv4 first, or none if it does not know the name. Fails if
-// DNS gives no address and no clear "no".
+// The addresses that DNS has for a name, IPv4 first. None if it has none, fails or is too slow.
 async function askDns(host: string): Promise<LookupAddress[]> {
   const resolver = new dns.promises.Resolver(DNS_OPTIONS);
+  const limit = setTimeout(() => resolver.cancel(), DNS_MS);
   const answers = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
-  const addresses = answers.flatMap((answer, at) =>
+  clearTimeout(limit);
+  return answers.flatMap((answer, at) =>
     answer.status === 'fulfilled' ? answer.value.map((address) => ({ address, family: at ? 6 : 4 })) : [],
   );
-  if (addresses.length) return addresses;
-  for (const answer of answers) {
-    if (answer.status === 'rejected' && !NOT_IN_DNS.includes(answer.reason.code)) throw answer.reason;
-  }
-  return [];
+}
+
+// What `dns.lookup` does for the `ADDRCONFIG` hint, which `net.connect` gives: leaves out IPv6 on a
+// machine without it, and IPv4 likewise, unless nothing would be left. Otherwise a connection gives
+// the first address only a moment before it tries one that it cannot reach.
+function reachable(addresses: LookupAddress[]): LookupAddress[] {
+  const families = Object.values(networkInterfaces())
+    .flatMap((of) => of ?? [])
+    .filter(({ internal, address }) => !internal && !address.startsWith('fe80:'))
+    .map(({ family }): number => (family === 'IPv6' ? 6 : 4));
+  const kept = addresses.filter(({ family }) => families.includes(family));
+  return kept.length ? kept : addresses;
 }
 
 export function readAllowedInternalHosts(env: NodeJS.ProcessEnv): Set<string> {
@@ -117,8 +126,10 @@ export function createAddressGuard(allowed: Set<string>) {
     lookUpNext();
   };
 
-  // `dns.lookup` in its turn. One that has not started when `giveUp` aborts never does.
-  function systemLookup(host: string, options: LookupOptions, giveUp: AbortSignal): Promise<LookupAddress[]> {
+  // `dns.lookup` in its turn. One that has not started when `giveUp` aborts never does; without one,
+  // a connection waits for its turn for a limited time.
+  function systemLookup(host: string, options: LookupOptions, signal?: AbortSignal): Promise<LookupAddress[]> {
+    const giveUp = signal ?? AbortSignal.timeout(TURN_MS);
     return new Promise((resolve, reject) => {
       const drop = () => {
         if (waiting.delete(start)) reject(giveUp.reason);
@@ -144,7 +155,7 @@ export function createAddressGuard(allowed: Set<string>) {
   }
 
   // The addresses of a name, all of them checked. One non-public address among them refuses the name.
-  async function checkedAddresses(host: string, options: LookupOptions, giveUp: AbortSignal) {
+  async function checkedAddresses(host: string, options: LookupOptions, giveUp?: AbortSignal) {
     const exempt = isExempt(host);
     if (!exempt && LOCAL_NAME.test(host)) throw new AddressNotAllowedError(host);
     let addresses = await askDns(host);
@@ -155,8 +166,10 @@ export function createAddressGuard(allowed: Set<string>) {
 
   // The `lookup` option of a connection: it connects only to the addresses checked here.
   const lookup: LookupFunction = (host, options, callback) => {
-    checkedAddresses(host, options, AbortSignal.timeout(TURN_MS)).then(
-      (addresses) => {
+    checkedAddresses(host, options).then(
+      (checked) => {
+        // Only after the check, which is of every address.
+        const addresses = (options.hints ?? 0) & dns.ADDRCONFIG ? reachable(checked) : checked;
         if (options.all) callback(null, addresses);
         else callback(null, addresses[0].address, addresses[0].family);
       },
