@@ -124,7 +124,8 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - Limits: 20 Pending or Active Watches and 10 creations per hour, checked while the User's record is locked.
 - The Pending Watch is committed before its job is queued. If queuing fails, the request fails and the Watch is removed (proposed).
 - First Checks have their own queue with reserved capacity, consumed by browser-capable workers (proposed).
-- The worker tries a plain request, and uses the browser if the element is missing or empty (empty is proposed). The method is then fixed.
+- The worker tries a plain request, and uses the browser if the selector matches no element or several, or the text is empty; not for any other reason. The method is saved with the first value and is then fixed.
+- Until scheduled Checks can use the browser (ticket #20), a Watch read by the browser fails them and becomes Broken after about 17 hours, with an Alert.
 - A first Check is not retried after a page problem. The Watch stays Pending with the reason (proposed).
 - A first Check result is stored only if the Watch is still Pending and has none (proposed).
 - Confirmation makes the observed value the Baseline, makes the Watch Active and sets the first due time at a random point within the interval.
@@ -154,7 +155,11 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - Job visibility timeout is 2 minutes.
 
 ### Reading pages
-- Browser reading returns the element's rendered visible text. Plain reading returns the element's text without script and style content, and may include hidden text. Both collapse whitespace and trim. Values over 2,000 characters are refused at creation (proposed).
+- Browser reading returns the element's rendered visible text. An element that is not displayed or is `visibility: hidden` counts as empty, and every match of the selector counts, hidden ones too. The selector is standard CSS and is not applied inside iframes or shadow DOM.
+- The browser waits for the page to load, then for the network to be quiet (at most 10 seconds), then up to 5 seconds for one visible element with text; 30 seconds in total. Very late content is missed.
+- An address that the browser treats as a download, not as a page, is a problem with the page: `element_not_found`.
+- The browser runs as an unprivileged user with the Chromium sandbox off. This is a risk to settle before any public deployment.
+- Plain reading returns the element's text without script and style content, and may include hidden text. Both collapse whitespace and trim. Values over 2,000 characters are refused at creation (proposed).
 - Failure classification (rules proposed):
 
 | Reason | Signal |

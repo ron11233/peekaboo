@@ -105,9 +105,12 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Takes first Check jobs from the queue and reads the pages. Same image as the API, no port.
+  # Takes first Check jobs from the queue and reads the pages, with a browser if needed. An image of
+  # its own with Chromium, no port.
   worker:
-    build: ./server
+    build:
+      context: ./server
+      dockerfile: Dockerfile.worker
     init: true
     command: ['npm', 'run', 'start:worker:dev']
     environment:

@@ -14,12 +14,16 @@ import { FAILURE_REASONS, type FailureReason } from './failure-reason.js';
 // Lower case, as stored and as sent to clients.
 export type WatchStatus = 'pending' | 'active' | 'broken';
 
+// How the page of a Watch is read.
+export type ReadingMethod = 'plain' | 'browser';
+
 // What a User asked to watch on a page. Later tickets add their own columns.
 @Entity('watches')
 // The scheduler looks for due Active Watches.
 @Index('IDX_watches_active_due', ['nextDueAt'], { where: `"status" = 'active'` })
 @Check(`"status" IN ('pending', 'active', 'broken')`)
 @Check(`"failure_reason" IN (${FAILURE_REASONS.map((reason) => `'${reason}'`).join(', ')})`)
+@Check(`"reading_method" IN ('plain', 'browser')`)
 export class Watch {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -49,6 +53,10 @@ export class Watch {
   // Null until the first Check has read the value.
   @Column({ name: 'observed_value', type: 'text', nullable: true })
   observedValue!: string | null;
+
+  // Set together with the first value, then never changed. Not shown by the API.
+  @Column({ name: 'reading_method', type: 'text', nullable: true })
+  readingMethod!: ReadingMethod | null;
 
   // Of a Pending Watch, why the first Check could not read a value. Of a Broken one, the reason of
   // its last Failure. Otherwise null.

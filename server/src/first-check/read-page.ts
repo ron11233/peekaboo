@@ -6,10 +6,12 @@ import { textOfElement, type TextResult } from './page-text.js';
 // errors.
 export type ReadPage = (address: string, selector: string) => Promise<TextResult>;
 
-// Kept as one constant: plain requests look like a current Chrome. Update it by hand now and then.
-const USER_AGENT =
+// Sent by both reading methods, so that they look like a current Chrome. Update it by hand now and then.
+export const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
-const TIMEOUT_MS = 30_000;
+export const ACCEPT_LANGUAGE = 'en';
+// For one reading of a page, by either method.
+export const TIMEOUT_MS = 30_000;
 
 function decode(bytes: ArrayBuffer, contentType: string | null): string {
   const charset = /charset\s*=\s*"?([^\s;"]+)/i.exec(contentType ?? '')?.[1] ?? 'utf-8';
@@ -21,11 +23,11 @@ function decode(bytes: ArrayBuffer, contentType: string | null): string {
 }
 
 // The reason for an answer other than 2xx, or for a Cloudflare challenge, which comes with any status.
-function reasonOfAnswer(response: Response): FailureReason | undefined {
-  if (response.headers.get('cf-mitigated')?.toLowerCase() === 'challenge') return 'blocked';
-  if (response.status === 404 || response.status === 410) return 'page_gone';
-  if ([401, 403, 429].includes(response.status)) return 'blocked';
-  return response.ok ? undefined : 'unreachable';
+export function reasonOfAnswer(status: number, cfMitigated: string | null | undefined): FailureReason | undefined {
+  if (cfMitigated?.toLowerCase() === 'challenge') return 'blocked';
+  if (status === 404 || status === 410) return 'page_gone';
+  if ([401, 403, 429].includes(status)) return 'blocked';
+  return status >= 200 && status < 300 ? undefined : 'unreachable';
 }
 
 // A plain request, following redirects. Any answer other than 2xx is a problem with the page.
@@ -33,11 +35,11 @@ export const readPagePlain: ReadPage = async (address, selector) => {
   let page: string;
   try {
     const response = await fetch(address, {
-      headers: { 'User-Agent': USER_AGENT, Accept: 'text/html', 'Accept-Language': 'en' },
+      headers: { 'User-Agent': USER_AGENT, Accept: 'text/html', 'Accept-Language': ACCEPT_LANGUAGE },
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    const reason = reasonOfAnswer(response);
+    const reason = reasonOfAnswer(response.status, response.headers.get('cf-mitigated'));
     if (reason) {
       return { ok: false, reason, problem: `the page answered ${response.status}` };
     }

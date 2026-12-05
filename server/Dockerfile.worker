@@ -1,0 +1,19 @@
+# Image of the worker only: it also holds Chromium, which needs Debian rather than Alpine. The other
+# services use Dockerfile.
+FROM node:24-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+# Chromium's system libraries, and `ps`, which `nest start --watch` needs to stop the old process.
+RUN npm ci \
+  && npx playwright install-deps chromium-headless-shell \
+  && apt-get install -y --no-install-recommends procps \
+  && rm -rf /var/lib/apt/lists/* \
+  && chown node:node /app
+# The browser, and so the worker, runs as an unprivileged user. The browser goes into that user's
+# home, where Playwright looks for it.
+USER node
+RUN npx playwright install --only-shell chromium
+# Owned by the user, so that the build and Compose's file watcher can write.
+COPY --chown=node:node . .
+RUN npm run build
+CMD ["npm", "run", "start:worker:dev"]

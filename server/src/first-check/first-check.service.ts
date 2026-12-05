@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Watch } from '../watches/watch.entity.js';
+import { type ReadingMethod, Watch } from '../watches/watch.entity.js';
+import { BrowserPageReader } from './browser-page-reader.js';
 import { readPagePlain } from './read-page.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,7 +24,10 @@ function watchIdOf(body: string): string | undefined {
 export class FirstCheckService {
   private readonly logger = new Logger(FirstCheckService.name);
 
-  constructor(@InjectRepository(Watch) private readonly watches: Repository<Watch>) {}
+  constructor(
+    @InjectRepository(Watch) private readonly watches: Repository<Watch>,
+    private readonly browser: BrowserPageReader,
+  ) {}
 
   async handle(body: string): Promise<void> {
     const watchId = watchIdOf(body);
@@ -35,18 +39,25 @@ export class FirstCheckService {
     if (!watch || watch.status !== 'pending' || watch.observedValue !== null || watch.failureReason !== null) {
       return;
     }
-    const page = await readPagePlain(watch.pageAddress, watch.selector);
+    let method: ReadingMethod = 'plain';
+    let page = await readPagePlain(watch.pageAddress, watch.selector);
+    // No element, several, or one without text: a script may be what fills the page in.
+    if (!page.ok && page.reason === 'element_not_found') {
+      method = 'browser';
+      page = await this.browser.readPage(watch.pageAddress, watch.selector);
+    }
     if (!page.ok) {
-      this.logger.warn(`First check of Watch ${watchId} gave no value (${page.reason}): ${page.problem}`);
+      this.logger.warn(`First check of Watch ${watchId} gave no value, ${method} reading (${page.reason}): ${page.problem}`);
       await this.storeFirstResult(watchId, { failureReason: page.reason });
       return;
     }
-    await this.storeFirstResult(watchId, { observedValue: page.text });
+    // The method is fixed from here on: it is saved only together with the first value.
+    await this.storeFirstResult(watchId, { observedValue: page.text, readingMethod: method });
   }
 
   // The first result wins, value or reason. The Watch may have changed while the page was read, so
   // the update checks it again.
-  private async storeFirstResult(id: string, result: Partial<Pick<Watch, 'observedValue' | 'failureReason'>>) {
+  private async storeFirstResult(id: string, result: Partial<Pick<Watch, 'observedValue' | 'failureReason' | 'readingMethod'>>) {
     await this.watches
       .createQueryBuilder()
       .update()
