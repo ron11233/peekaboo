@@ -60,8 +60,8 @@ proposed fix and the current state of the branch.
 
 ## Which tests you run
 
-Never run the full suite: CI does that. Older test files that cover your change are `qa`'s
-job, so don't run them. Run:
+Never run the full suite or older test files to look for regressions: CI runs them all on the
+pull request. Run:
 
 - the ticket's new tests
 - every test file a failing report names, when you fix its findings
@@ -87,6 +87,9 @@ A code only ticket has no new tests: run the files that cover what you change.
   assert on the text of configuration or documentation.
 - Add the test dependencies and test settings now, so that tests fail for the missing
   behaviour and not for a missing package.
+- Keep the suite fast. Each service start or restart costs 10 s or more, so share one where
+  you can. For a setting refused at startup, test one missing and one bad value, not every
+  variant. Don't add a slow test that repeats what another already proves.
 - Tag each test name with its requirement IDs.
 - Pair every "must not happen" assertion with a positive one, so it cannot pass while nothing
   exists.

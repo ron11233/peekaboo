@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
 import { alertsOf, clearInbox, closePurgeClient, messageWith } from './alert-helpers.mjs';
 import {
-  BROWSER, BROWSER_WORKER, PLAIN, browserWatch, changesOf, closeBrowserCheckClient, deliver, freshBrowserWorker,
+  BROWSER, BROWSER_WORKER, PLAIN, browserWatch, changesOf, closeBrowserCheckClient, deliver, freshBrowserWorker, forgetBrowserWorker, stackFiles, workerStarted,
   inContainer, insertMethodWatch, jobFor, processesIn, purge, rendered, resultsOf, sendTo, startServices,
   stopServices, waitForChecks, waitForEmpty, warningCount,
 } from './browser-check-helpers.mjs';
@@ -27,7 +27,7 @@ import {
 } from './browser-helpers.mjs';
 import { closeDeadLetterClient, jobCount } from './dead-letter-helpers.mjs';
 import { closeQueueClient, html, setPage, shopRequests, watchRow } from './first-check-helpers.mjs';
-import { cleanup, inspect, sql, waitFor } from './helpers.mjs';
+import { cleanup, composeOk, inspect, path, sql, waitFor } from './helpers.mjs';
 import {
   checksOf, closeSchedulerQueueClient, idOf, insertWatch, runSchedulerOk,
 } from './scheduler-helpers.mjs';
@@ -298,6 +298,12 @@ test('[R6] a first Check that needs the browser completes while browser-check jo
 // The worker runs here as compose.yaml starts it, so that the stop signal has to find its way to it.
 test('[R22] a browser-check worker stopped during a read finishes the job and exits cleanly', async () => {
   await fresh();
+  const asInCompose = [...stackFiles(), path('tests', 'compose.browser-check-source.yaml')];
+  await stopServices(BROWSER_WORKER);
+  forgetBrowserWorker();
+  await composeOk(['up', '-d', '--no-deps', '--force-recreate', BROWSER_WORKER], { files: asInCompose });
+  await workerStarted(BROWSER_WORKER);
+  assert.match((await inspect(BROWSER_WORKER)).Config.Cmd.join(' '), /start:browser-check-worker/);
   // The value appears 3 s after load, well within the 10 s that a stop allows.
   const body = scripted('<div id="t"></div>', later(3000, setText('old')));
   const { id, page } = await browserWatch(undefined, { answers: [{ body }] });
@@ -310,6 +316,7 @@ test('[R22] a browser-check worker stopped during a read finishes the job and ex
     assert.deepEqual(await resultsOf(id), [['unchanged', 'old', null]]);
     assert.equal(await jobCount(BROWSER), 0, 'the finished job was not deleted');
   } finally {
-    await startServices(BROWSER_WORKER);
+    // The next test that needs the worker recreates it from the built code.
+    forgetBrowserWorker();
   }
 });

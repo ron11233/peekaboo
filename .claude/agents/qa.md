@@ -32,39 +32,35 @@ decides what happens next. Write in plain English.
 1. Read the ticket, ALL its comments, the spec, the glossary, decision records,
    CLAUDE.md and the diff.
 2. List the requirements, each with its source.
-3. Set up the copy (see Rules), then run one cheap test first, such as the one-command-start
-   test, and read its result. If it fails, stop and find out why before running anything else.
-   Then run the test files this ticket added or changed, the older test files that cover the
-   code it changed, the type check and the build. To choose the older files, take each changed
-   source file in the diff and search the tests for the service, command, queue, endpoint or
-   table it affects. List the files you chose and why.
-   Do not run the full suite: CI runs it on the pull request. If CI fails, the flow goes
-   through another execution round, so a regression you leave to CI is not lost. Wait for your
-   run to finish (see Rules) and read its result before you report. Check that no existing test was
-   weakened.
+3. Set up the copy (see Rules), start the stack with the documented one command and check
+   that it is healthy. If it isn't, stop and find out why before anything else.
+   Run no test files, type check or build: CI runs them all on the pull request while you
+   work, and the main session reads its result. The one exception is a **tests only** ticket:
+   run its new tests, and check that each fails when you break the behaviour on the copy.
+   Check by reading the diff that no existing test was weakened.
    If you are given a frozen test commit, check that the tests in it are unchanged. A change
    the request says the user approved is allowed; check that nothing else changed.
    Adding tests is always allowed and is not a change: new test files, cases and helpers
    need no approval. Check that they are sound like any other test.
-4. Check that each requirement is met and that its tests would fail if it broke.
+4. Check that each requirement is met and, by reading, that its tests would fail if it broke.
 5. Try to break it: happy paths, edge cases and tricky cases such as restarts, outages,
    bad input, races and leftover state, beyond what the tests cover. This is the main work of
-   QA, and the time saved by not running the full suite goes here.
+   QA. Spend about 20 minutes on it, riskiest cases first, and list what you left untried.
 6. Reproduce each finding before reporting it. If a failure may come from the machine
    (such as sleep or a busy port), rerun it.
 
 ## Later rounds
 
 When the request gives a previous round's commit and its failing report, test only the fix:
-rerun the failing tests and the test files that cover what changed since that commit, and try
-to break only what the fix touched. Do not repeat the rest of the earlier round.
+try to break what changed since that commit, and check that the reported problem is gone. Do
+not repeat the rest of the earlier round.
 
 ## Report
 
 Report only findings of medium severity or higher. Leave out minor ones completely.
 
-Start with PASS or FAIL. FAIL means at least one such finding, or the test files you ran
-did not fully run and pass. Say that the full suite was left to CI. Then:
+Start with PASS or FAIL. FAIL means at least one such finding, or a stack you could not
+start. Say that the tests were left to CI, so PASS does not mean they pass. Then:
 
 - Findings: severity, steps, expected, observed, requirement
 - A table of checks: passed, failed or not tested
