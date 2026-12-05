@@ -57,7 +57,7 @@ When the preview arrives, show it to the user in full. Don't hold the developer 
 There are at most 3 rounds. In each round after the first, send the failing report word for word to the same developer agent, and ask it to fix those findings on the same branch. After the last round, stop whatever the result. Never start an extra round.
 
 1. **Developer.** In round 1, this is the agent started in section 2: don't start another. With no step, the commit where it committed its tests alone is the **frozen test commit**. A code only ticket has none.
-2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit.
+2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit. In a later round, also give it the previous round's commit and the failing report. Add no other testing instructions: `qa` chooses what to run.
 3. **Reviewer.** After QA returns PASS, start a new `reviewer` agent with the same three. Tell it that the tests had no separate review, so it must review them along with the code.
 
 A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 or 2 starts the next round. A fix always goes through QA again, then the reviewer.

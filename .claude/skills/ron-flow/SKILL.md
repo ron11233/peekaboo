@@ -66,7 +66,7 @@ For a **tests only** ticket, then start one `qa` agent with the branch and commi
 ### Code phase
 
 1. **Developer.** In round 1, start a new `developer` agent for the `code` step, with the ticket type, the branch and, if there is one, the frozen test commit.
-2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit.
+2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit. In a later round, also give it the previous round's commit and the failing report. Add no other testing instructions: `qa` chooses what to run.
 3. **Reviewer.** After QA returns PASS, start a new `reviewer` agent with the same three.
 
 A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 or 2 starts the next round. A fix always goes through QA again, then the reviewer.

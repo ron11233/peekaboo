@@ -34,7 +34,10 @@ decides what happens next. Write in plain English.
 2. List the requirements, each with its source.
 3. Set up the copy (see Rules), then run one cheap test first, such as the one-command-start
    test, and read its result. If it fails, stop and find out why before running anything else.
-   Then run only the test files this ticket added or changed, the type check and the build.
+   Then run the test files this ticket added or changed, the older test files that cover the
+   code it changed, the type check and the build. To choose the older files, take each changed
+   source file in the diff and search the tests for the service, command, queue, endpoint or
+   table it affects. List the files you chose and why.
    Do not run the full suite: CI runs it on the pull request. If CI fails, the flow goes
    through another execution round, so a regression you leave to CI is not lost. Wait for your
    run to finish (see Rules) and read its result before you report. Check that no existing test was
@@ -49,6 +52,12 @@ decides what happens next. Write in plain English.
    QA, and the time saved by not running the full suite goes here.
 6. Reproduce each finding before reporting it. If a failure may come from the machine
    (such as sleep or a busy port), rerun it.
+
+## Later rounds
+
+When the request gives a previous round's commit and its failing report, test only the fix:
+rerun the failing tests and the test files that cover what changed since that commit, and try
+to break only what the fix touched. Do not repeat the rest of the earlier round.
 
 ## Report
 
