@@ -187,3 +187,37 @@ test('[R14] an exempt name passes the lookup and creation in any letter case; ot
     assert.equal(await guard.refusesAtCreation('172.20.0.5'), true, 'the raw address of the exempt name');
   });
 });
+
+// R22 slow lookups at creation leave the rest of the process able to look names up. Node runs only
+// two lookups at once and cannot cancel one, so creation may hold one of the two.
+
+test('[R22][R3] creation runs one lookup at a time, drops those that waited too long, and checks again afterwards', { timeout: 20_000 }, async () => {
+  const { createAddressGuard } = await load();
+  const guard = createAddressGuard(new Set());
+  const { lookup } = dns;
+  const asked = [];
+  const unanswered = [];
+  dns.lookup = (host, options, callback) => {
+    asked.push(host);
+    unanswered.push(() => callback(Object.assign(new Error('timed out'), { code: 'EAI_AGAIN' })));
+  };
+  syncBuiltinESMExports();
+  const alive = setTimeout(() => {}, 15_000);
+  try {
+    const slow = Array.from({ length: 8 }, (_, number) => guard.refusesAtCreation(`slow-${number}.test`));
+    assert.deepEqual(await Promise.all(slow), Array(8).fill(false), 'not all accepted');
+    assert.deepEqual(asked, ['slow-0.test'], 'more than one lookup held a thread');
+    // The system resolver gives up at last. None of those that waited is looked up any more.
+    unanswered.shift()();
+    assert.deepEqual(asked, ['slow-0.test']);
+  } finally {
+    clearTimeout(alive);
+    dns.lookup = lookup;
+    syncBuiltinESMExports();
+  }
+  // Many quick lookups at once are all still checked.
+  await withLookup(async () => {
+    const quick = Array.from({ length: 20 }, (_, number) => guard.refusesAtCreation(number % 2 ? 'private.test' : 'public.test'));
+    assert.deepEqual(await Promise.all(quick), Array.from({ length: 20 }, (_, number) => number % 2 === 1));
+  });
+});
