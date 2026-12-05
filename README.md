@@ -340,7 +340,7 @@ Stop the service first and move any `.env` file aside. The tests use ports 3000,
 
 GitHub Actions runs the type check, the build and all tests on a pull request, when it is opened and on each push to it ([workflow](.github/workflows/tests.yml)). A pull request that changes only Markdown files, `docs/` or `.claude/` is skipped. Nothing runs after a merge; to test a branch such as `main`, start the workflow by hand with `gh workflow run tests.yml --ref main`. A newer run for the same pull request or branch cancels the one in progress.
 
-The tests run in six groups at the same time, each on its own machine, so a run shows six checks and all of them must pass. A file goes to a group by its number: the number modulo 6, with the multiples of 6 in group 6. A new test file joins a group by its number, with no list to edit. The split does not weigh slow files, so rename a file only if one group gets much slower than the others. Each group is limited to 45 minutes.
+The tests run in twelve groups at the same time, each on its own machine, so a run shows twelve checks and all of them must pass. A file goes to a group by its number: the number modulo 12, with the multiples of 12 in group 12. A new test file joins a group by its number, with no list to edit. The split does not weigh slow files, so rename a file only if one group gets much slower than the others. Each group is limited to 45 minutes.
 
 The workflow reads a LocalStack CI token from the repository secret `LOCALSTACK_AUTH_TOKEN`.
 

@@ -11,6 +11,8 @@ services:
     command: ['node', 'dist/scheduler.js']
   check-worker:
     command: ['node', 'dist/check-worker.js']
+  browser-check-worker:
+    command: ['node', 'dist/browser-check-worker.js']
   alert-sender:
     command: ['node', 'dist/alert-sender.js']
   fake-shop:

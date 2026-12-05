@@ -60,13 +60,13 @@ proposed fix and the current state of the branch.
 
 ## Which tests you run
 
-Never run the full suite: `qa` and CI do that. Run:
+Never run the full suite or older test files to look for regressions: CI runs them all on the
+pull request. Run:
 
 - the ticket's new tests
 - every test file a failing report names, when you fix its findings
-- an older test file only if you have a clear reason, such as the migration tests after adding
-  a migration. This is your choice. In a code only ticket, which has no new tests, run the
-  files that cover what you change.
+
+A code only ticket has no new tests: run the files that cover what you change.
 
 ## Phase 1: Understand
 
@@ -87,6 +87,9 @@ Never run the full suite: `qa` and CI do that. Run:
   assert on the text of configuration or documentation.
 - Add the test dependencies and test settings now, so that tests fail for the missing
   behaviour and not for a missing package.
+- Keep the suite fast. Each service start or restart costs 10 s or more, so share one where
+  you can. For a setting refused at startup, test one missing and one bad value, not every
+  variant. Don't add a slow test that repeats what another already proves.
 - Tag each test name with its requirement IDs.
 - Pair every "must not happen" assertion with a positive one, so it cannot pass while nothing
   exists.
@@ -137,7 +140,7 @@ Start with DONE or BLOCKED, then anything the user must fix or decide. Include:
 - the branch name and commit IDs
 - the failing test output, and a summary of the failure reasons
 - a table: requirement, source, number of tests, what is checked
-- which tests you ran, why you chose any older ones, and the passing output
+- which tests you ran and the passing output
 - a table: requirement, where it is implemented, status
 - what is not tested or not verified
 - differences from the agreed plan, conflicts, and names or contracts the tests impose

@@ -262,7 +262,7 @@ Newest last.
 - **Change:** I asked for QA to run only the ticket's own test files, the type check and the build, and leave the full suite to CI. It now clones into a new folder under the home folder, runs one cheap test first and stops if that fails, and spends the saved time on trying to break the change. Its report says the full suite was left to CI. If CI fails, the flow goes through another execution round.
 - **Design choice:** I accept an occasional extra round after CI finds a regression, in return for a much shorter QA step. `ron-flow` is unchanged: it already stops and asks when a CI check fails.
 - **Known risk:** A regression in an older test file is found only after the pull request is open, and costs a developer round. The cheap first test checks the Docker setup, not the ticket. The "home folder" fix assumes a Mac with Docker Desktop.
-- **Result:** Not yet observed.
+- **Result:** Observed 2026-12-05 on #20: the known risk happened. QA passed round 1, then CI failed an older scheduler test (`tests/27`), which cost a second round of about 2 h 40.
 
 ### 26. Agents wait for their own runs before they report
 
@@ -282,6 +282,16 @@ Newest last.
 - **Change:** A second skill, copied from `ron-flow`, with no separate tests step and no test review. The developer writes tests and code in one run, then QA and the reviewer check it, for up to 3 rounds. Enrichment, preview, result report, pull request and CI wait are unchanged. `ron-flow` and the agents are unchanged.
 - **Design choice:** A separate skill, so I choose per ticket. The developer is still test-first, and its test commit is still frozen. The reviewer is told that the tests had no separate review. A tests only ticket now also gets the code reviewer, which `ron-flow` doesn't run for it.
 - **Known risk:** A weak or wrong test is found only after the code is written. Because the test commit is frozen, fixing one then needs my approval. The two skills share most of their text, so a later change to one has to be copied to the other.
+- **Result:** Observed 2026-12-05 on #20: the flow reached a merged pull request in 2 rounds, about 5 hours in all. Round 1 passed QA and the reviewer but failed CI.
+
+### 28. CI runs the tests alongside `qa` and the reviewer
+
+- **Date:** 2026-12-05
+- **Files:** `.claude/agents/developer.md`, `.claude/agents/qa.md`, `.claude/skills/ron-short-flow/SKILL.md`, `.claude/skills/ron-flow/SKILL.md` (with `.github/workflows/tests.yml` and `tests/`)
+- **Problem:** #20 took about 5 hours. The developer, `qa` and CI ran one after another and repeated the same test runs, and the developer left out `tests/27`, so a regression was found only by CI and cost a second round. In that round the coordinator added testing instructions to `qa`, which then ran for 97 minutes. The repository was then made public, so CI minutes are free.
+- **Change:** The developer runs only the new tests and any a failing report names. The flow opens a draft pull request right after the developer, and CI, `qa` and the reviewer work at the same time. `qa` runs no test files (except for a tests only ticket) and spends about 20 minutes trying to break the change. CI has 12 groups instead of 6. The developer is told to avoid needless slow tests.
+- **Design choice:** CI is the only place older tests run, so nobody has to guess which are related. The pull request stays a draft until CI, `qa` and the reviewer all pass.
+- **Known risk:** `qa`'s PASS no longer says the tests pass. Unreviewed code is public as soon as it is pushed. The reviewer may review code that a CI failure then changes. It relies on free CI, so making the repository private again means revisiting it. A time limit may leave cases untried, and fewer startup cases give less coverage.
 - **Result:** Not yet observed.
 
 ## Design trade-offs

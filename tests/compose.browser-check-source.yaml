@@ -1,0 +1,5 @@
+# Added after tests/compose.fake-shop.yaml by the shutdown test of tests/44: the browser-check
+# worker as compose.yaml starts it. Keep the command the same as there.
+services:
+  browser-check-worker:
+    command: ['npm', 'run', 'start:browser-check-worker']

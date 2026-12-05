@@ -57,10 +57,10 @@ When the preview arrives, show it to the user in full. Don't hold the developer 
 There are at most 3 rounds. In each round after the first, send the failing report word for word to the same developer agent, and ask it to fix those findings on the same branch. After the last round, stop whatever the result. Never start an extra round.
 
 1. **Developer.** In round 1, this is the agent started in section 2: don't start another. With no step, the commit where it committed its tests alone is the **frozen test commit**. A code only ticket has none.
-2. **QA.** After the developer reports DONE, start a new `qa` agent with the branch, the commit and any frozen test commit.
-3. **Reviewer.** After QA returns PASS, start a new `reviewer` agent with the same three. Tell it that the tests had no separate review, so it must review them along with the code.
+2. **Publish.** After the developer reports DONE, push the branch. The first time, open a **draft** pull request against `main` with `Closes #<issue>` in the description. This starts CI: wait for its checks in the background (for example `gh pr checks <number> --watch`). A pull request that changes only text gets no checks, which counts as passed. If CI can't run at all, stop and ask.
+3. **QA and reviewer, at the same time as CI.** In one message, start a new `qa` agent and a new `reviewer` agent, each with the branch, the commit and any frozen test commit. Tell the reviewer that the tests had no separate review, so it must review them along with the code. In a later round, also give `qa` the previous round's commit and the failing report. Add no other testing instructions: `qa` chooses what to try.
 
-A round succeeds when QA returns PASS and the reviewer returns APPROVE. A QA FAIL or REQUEST CHANGES in round 1 or 2 starts the next round. A fix always goes through QA again, then the reviewer.
+A round succeeds when CI passes, QA returns PASS and the reviewer returns APPROVE. Wait for all three before you decide. Otherwise, in round 1 or 2, start the next round and send the developer every failing report together: for CI, the failing check names and their failing test output word for word from the log. A fix always goes through CI, QA and the reviewer again.
 
 ### An agent that stops before its report
 
@@ -71,7 +71,7 @@ A report that only says the agent is waiting (an "interim hold"), or a notificat
 Stop and ask the user when:
 
 - the developer reports BLOCKED
-- QA fails only because the machine stopped the tests from running
+- QA fails only because the machine stopped the stack from running, or CI fails for a reason outside the code
 - a finding contradicts the agreed plan or the spec
 - a fix would require changing a frozen test, or any test that was already on the base commit
 
@@ -85,13 +85,13 @@ The developer can't do this. Show the user the exact change, why it is needed an
 
 ## 4. Result report
 
-When the rounds end, passed or not, wait for the preview if it is still running. If there are new commits, start a new `change-review` agent in **result** mode with the branch, the local commit (it isn't pushed), the base commit and the full preview report. Show its report to the user in full.
+When the rounds end, passed or not, wait for the preview if it is still running. If there are new commits, start a new `change-review` agent in **result** mode with the branch, the commit, the base commit and the full preview report. Show its report to the user in full.
 
 ## 5. Finish
 
 Summarise the rounds used, the branch and commits, the frozen test commit, the latest QA and reviewer verdicts, and every open finding.
 
-- **A round succeeded and the result report doesn't say the change is unsafe to merge:** don't ask. Push the branch and open a pull request against `main`, with `Closes #<issue>` in the description. Give the user the link and point out any concern in the result report. Then wait for the pull request's CI checks to finish (for example `gh pr checks <number> --watch`, run in the background) and report the result. If a check fails, name it and ask how to continue; don't fix anything.
-- **Otherwise:** push nothing, and ask how to continue.
+- **A round succeeded, CI included, and the result report doesn't say the change is unsafe to merge:** don't ask. Mark the pull request ready (`gh pr ready <number>`), give the user the link and point out any concern in the result report.
+- **Otherwise:** leave the pull request as a draft, or push nothing if there is none, and ask how to continue.
 
-Never merge, even when CI passes. Only the user merges, or tells you to.
+The repository may be public, so whatever you push can be read at once. Never merge, even when CI passes. Only the user merges, or tells you to.
