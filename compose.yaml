@@ -21,9 +21,13 @@ x-queue-settings: &queue-settings
   AWS_ACCESS_KEY_ID: test
   AWS_SECRET_ACCESS_KEY: test
 
-# The plain-check queue, for the scheduler and the check worker.
+# The queues of scheduled Checks, one for each reading method: for the scheduler, which fills both,
+# and for the check worker of each.
 x-plain-check-settings: &plain-check-settings
   PLAIN_CHECK_QUEUE_URL: http://localstack:4566/000000000000/plain-check
+
+x-browser-check-settings: &browser-check-settings
+  BROWSER_CHECK_QUEUE_URL: http://localstack:4566/000000000000/browser-check
 
 services:
   db:
@@ -105,8 +109,8 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Takes first Check jobs from the queue and reads the pages, with a browser if needed. An image of
-  # its own with Chromium, no port.
+  # Takes first Check jobs from the queue and reads the pages, with a browser if needed. An image
+  # with Chromium, shared with browser-check-worker, no port.
   worker:
     build:
       context: ./server
@@ -128,14 +132,14 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Every minute, sends a job for each due Active Watch. Same image, no port. Run one scheduler
-  # run on demand with `docker compose run --rm scheduler npm run scheduler:once`.
+  # Every minute, sends a job for each due Active Watch. Same image as the API, no port. Run one
+  # scheduler run on demand with `docker compose run --rm scheduler npm run scheduler:once`.
   scheduler:
     build: ./server
     init: true
     command: ['npm', 'run', 'start:scheduler']
     environment:
-      <<: [*database-settings, *queue-settings, *plain-check-settings]
+      <<: [*database-settings, *queue-settings, *plain-check-settings, *browser-check-settings]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -149,7 +153,8 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Takes plain-check jobs from the queue and records a Check for each. Same image, no port.
+  # Takes plain-check jobs from the queue and records a Check for each. Same image as the API, no
+  # port.
   check-worker:
     build: ./server
     init: true
@@ -169,8 +174,31 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Emails each unsent Alert. Same image, no port. It has no real email service yet, so it refuses
-  # to start without the fake inbox.
+  # Takes browser-check jobs from the queue and records a Check for each, reading the page with a
+  # browser. Same image as the worker, no port.
+  browser-check-worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.worker
+    init: true
+    command: ['npm', 'run', 'start:browser-check-worker']
+    environment:
+      <<: [*database-settings, *queue-settings, *browser-check-settings]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      localstack:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./server/src
+          target: /app/src
+        - action: rebuild
+          path: ./server/package-lock.json
+
+  # Emails each unsent Alert. Same image as the API, no port. It has no real email service yet, so it
+  # refuses to start without the fake inbox.
   alert-sender:
     build: ./server
     init: true

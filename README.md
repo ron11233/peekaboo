@@ -12,7 +12,7 @@ First [get a LocalStack token](#localstack-token). Then:
 docker compose up --build --watch --force-recreate
 ```
 
-This starts PostgreSQL, a local queue (LocalStack) and a [fake inbox](#alerts), applies new migrations, then starts the API, the worker, the [scheduler and check worker](#scheduler-and-check-worker) and the [Alert sender](#alerts):
+This starts PostgreSQL, a local queue (LocalStack) and a [fake inbox](#alerts), applies new migrations, then starts the API, the worker, the [scheduler and check workers](#scheduler-and-check-workers) and the [Alert sender](#alerts):
 
 ```sh
 curl http://localhost:3000/health
@@ -20,7 +20,7 @@ curl http://localhost:3000/health
 
 It returns 200 if the API reaches the database within 3 seconds, otherwise 503. An API that starts while the database is unreachable or rejects the login keeps retrying and accepts no requests until it connects, so look for the reason in its logs.
 
-Editing a file in `server/src` restarts the API and the worker. A changed `package-lock.json` rebuilds it. The [worker has an image of its own](#worker) with Chromium, so the first build downloads much more and takes longer. The API (port 3000), PostgreSQL (port 5432), the queue (port 4566) and the fake inbox (port 8025) accept connections from this machine only.
+Editing a file in `server/src` restarts the API and the worker. A changed `package-lock.json` rebuilds it. The [two workers with a browser have an image of their own](#worker) with Chromium, so the first build downloads much more and takes longer. The API (port 3000), PostgreSQL (port 5432), the queue (port 4566) and the fake inbox (port 8025) accept connections from this machine only.
 
 Always start with the whole command:
 
@@ -56,15 +56,15 @@ Without a valid token the start command stops, and the `localstack` log says `Li
 
 ## Local queue
 
-The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the job queues `first-check` and `plain-check` (a job that was taken and not deleted comes back after 2 minutes) and their [dead-letter queues](#jobs-set-aside). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
+The queue speaks the Amazon SQS API at `http://localhost:4566`, in region `us-east-1`, with the dummy access key `test` and secret key `test`. Queues and messages are lost when LocalStack restarts. The scripts in `localstack/init/ready.d` run each time LocalStack is ready and create the job queues `first-check`, `plain-check` and `browser-check` (a job that was taken and not deleted comes back after 2 minutes) and their [dead-letter queues](#jobs-set-aside). LocalStack counts as healthy, and the API and worker start, only once they are done. Queue URLs it returns use the host name `localhost.localstack.cloud`; with the AWS SDK for JavaScript, set `useQueueUrlAsEndpoint: false` to keep calling `localhost`.
 
 ## Jobs set aside
 
-An error of our own (for example the database refuses a save) saves nothing and does not count against the Watch. The job stays on its queue and comes back after 2 minutes. It is delivered 4 times in all; about 8 minutes after the first, the queue moves it to `first-check-dead` or `plain-check-dead`. A worker that stops while holding a job uses up one delivery. A second look is a job of its own, with 4 deliveries of its own.
+An error of our own (for example the database refuses a save) saves nothing and does not count against the Watch. The job stays on its queue and comes back after 2 minutes. It is delivered 4 times in all; about 8 minutes after the first, the queue moves it to `first-check-dead`, `plain-check-dead` or `browser-check-dead`. A worker that stops while holding a job uses up one delivery. A second look is a job of its own, with 4 deliveries of its own.
 
 A page problem is not an error of our own. While a page is requested and downloaded, only a failed request, a broken download and the 30-second limit are the page's; any other error is ours (`isPageProblem` in `server/src/first-check/fetch-errors.ts`).
 
-A job set aside is kept for 14 days, locally only until LocalStack restarts, and nothing sends it again. A scheduled Watch stays Active and is checked at the next interval. After a first Check the Watch stays Pending, with no value and no reason. To count the jobs set aside (use `plain-check-dead` for the other queue):
+A job set aside is kept for 14 days, locally only until LocalStack restarts, and nothing sends it again. A scheduled Watch stays Active and is checked at the next interval. After a first Check the Watch stays Pending, with no value and no reason. To count the jobs set aside (use `plain-check-dead` or `browser-check-dead` for the other queues):
 
 ```sh
 docker compose exec localstack awslocal sqs get-queue-attributes --queue-url http://localhost:4566/000000000000/first-check-dead --attribute-names ApproximateNumberOfMessages
@@ -72,24 +72,26 @@ docker compose exec localstack awslocal sqs get-queue-attributes --queue-url htt
 
 ## Worker
 
-The worker is a container with an image of its own (`server/Dockerfile.worker`: Debian with Node 24 and the headless Chromium of Playwright), with no port. The other services keep the Alpine image of `server/Dockerfile`. It runs `npm run start:worker:dev` (with watch, like the API); `server/src/worker.ts` is its entry point. On SIGTERM it finishes the job it is handling and exits; Docker kills it if that takes more than 10 seconds, and the job then comes back. For the signal to reach it in Debian, whose shell does not pass it on, the script uses `exec` and `--no-shell`. See the log with `docker compose logs worker`. "Handle one job" is `FirstCheckService.handle`, apart from the polling loop.
+The worker takes the first Checks. It is a container with no port, whose image (`server/Dockerfile.worker`: Debian with Node 24 and the headless Chromium of Playwright) it shares with the [`browser-check-worker`](#scheduler-and-check-workers). The other services keep the Alpine image of `server/Dockerfile`. It runs `npm run start:worker:dev` (with watch, like the API); `server/src/worker.ts` is its entry point. On SIGTERM it finishes the job it is handling and exits; Docker kills it if that takes more than 10 seconds, and the job then comes back. For the signal to reach it in Debian, whose shell does not pass it on, the script uses `exec` and `--no-shell`. See the log with `docker compose logs worker`. "Handle one job" is `FirstCheckService.handle`, apart from the polling loop.
 
-The browser starts when a page first needs it and stays running; one that has died is started again, and SIGTERM closes it after the current job. Each read gets a new browser context. To change the Chromium version, change the pinned `playwright` version and rebuild.
+The browser starts when a page first needs it and stays running; one that has died is started again, and SIGTERM closes it after the current job. Each read gets a new browser context. After `BROWSER_RESTART_AFTER_PAGES` reads, failed ones too, the browser is closed between reads and the next read starts a new one. This holds for the worker and the `browser-check-worker`, each counting its own reads. The setting is a whole number of at least 1, 100 if unset; both refuse to start on any other value, an empty one too. `compose.yaml` does not set it. To change the Chromium version, change the pinned `playwright` version and rebuild.
 
-**Risk to settle before any public deployment:** Chromium runs as the unprivileged user `node`, but with its sandbox off. A browser flaw that a watched page exploits would expose the worker's container, including its database password. Internal addresses are not blocked yet either.
+**Risk to settle before any public deployment:** Chromium runs as the unprivileged user `node`, but with its sandbox off. A browser flaw that a watched page exploits would expose the container of either browser worker, including its database password. Internal addresses are not blocked yet either.
 
-## Scheduler and check worker
+## Scheduler and check workers
 
-Two more containers from the same image as the API, with no port: `scheduler` and `check-worker`. The start command runs both.
+Three more containers with no port, all run by the start command: `scheduler` and `check-worker` from the same image as the API, and `browser-check-worker` from the same image as the worker. Scheduled Checks of a Watch whose [reading method](#watches) is `plain` (or not saved) go through `plain-check` and the `check-worker`; those of a `browser` Watch go through `browser-check` and the `browser-check-worker`.
 
-- The `scheduler` wakes at the start of each minute and calls `SchedulerService.runOnce`. A run claims the current calendar minute in the one-row table `scheduler_runs` (database time), so only one run per minute proceeds. It then sends a job `{"watchId","dueAt"}` to the `plain-check` queue for each Active Watch whose `next_due_at` has passed, oldest first, in batches of 10 (rows locked by someone else are skipped). Only for a job that was sent, `next_due_at` moves to the due time plus 15 minutes, or to the first slot of that 15-minute grid after now. A Watch whose job could not be sent waits for the next minute, and a whole batch failing stops the run. On SIGTERM it finishes the current batch and exits.
-- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page with a plain request, [as the worker first does](#watches). It has no browser yet, so a Watch whose value [needs one](#watches) fails every scheduled Check and becomes [Broken](#failures-and-broken-watches) after about 17 hours, with an Alert. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged`, [with the Watch locked](#duplicate-and-late-jobs). If the text differs, it takes a [second look](#second-look) first. If the page cannot be read, it records a [Failure](#failures-and-broken-watches), with no second look. If the Watch is gone or not Active, nothing is recorded. The job is then deleted. A job with an invalid field is dropped with a warning, and so is a [late](#duplicate-and-late-jobs) first look.
+- The `scheduler` wakes at the start of each minute and calls `SchedulerService.runOnce`. A run claims the current calendar minute in the one-row table `scheduler_runs` (database time), so only one run per minute proceeds. It then sends a job `{"watchId","dueAt"}` to the `plain-check` or `browser-check` queue for each Active Watch whose `next_due_at` has passed, oldest first, in batches of 10 (rows locked by someone else are skipped). Only for a job that was sent, `next_due_at` moves to the due time plus 15 minutes, or to the first slot of that 15-minute grid after now. A Watch whose job could not be sent waits for the next minute. When every send to one queue in a batch fails, even if that was a single job, that queue is broken: its Watches are left out of the later batches of the run, and the other queue is still filled. A send can take 5 seconds to fail, so 10 of them can outlast the database's [30-second limit](#duplicate-and-late-jobs), which frees the locks and ends the run. While due Watches of both reading methods wait, the scheduler keeps its transaction busy instead, and the locks of a batch can then last about 50 seconds. On SIGTERM it finishes the current batch and exits.
+- The `check-worker` (`npm run start:check-worker`, entry point `server/src/check-worker.ts`) takes `plain-check` jobs one at a time and reads the page with a plain request, [as the worker first does](#watches).
+- The `browser-check-worker` (`npm run start:browser-check-worker`, entry point `server/src/browser-check-worker.ts`) takes `browser-check` jobs one at a time and reads the page with its browser, with the same waiting rules, limits and reasons as a [first Check](#watches). A browser that crashes or cannot start is [our own error](#jobs-set-aside). On SIGTERM it finishes its job, closes the browser and exits.
+- Both check workers follow the same rules from here on. If the Watch is Active and the text equals the Baseline, it records one row in `checks` with result `unchanged`, [with the Watch locked](#duplicate-and-late-jobs). If the text differs, it takes a [second look](#second-look) first. If the page cannot be read, it records a [Failure](#failures-and-broken-watches), with no second look. If the Watch is gone or not Active, nothing is recorded. A job for a Watch of the other reading method is dropped with a warning; a Watch never switches its method. The job is then deleted. A job with an invalid field is dropped with a warning, and so is a [late](#duplicate-and-late-jobs) first look.
 - Run one scheduler run on demand, as the tests do: `docker compose run --rm scheduler npm run scheduler:once`. To make a Watch due, set its `next_due_at` in the past with SQL. To allow another run in the same minute, clear the record: `update scheduler_runs set last_minute = '2000-01-01'`.
-- Unlike the API and the worker, these two run without a file watcher, so that they exit with an error when a setting is wrong; a changed file in `server/src` restarts them. See the logs with `docker compose logs scheduler check-worker`.
+- Unlike the API and the worker, these three run without a file watcher, so that they exit with an error when a setting is wrong; a changed file in `server/src` restarts them. See the logs with `docker compose logs scheduler check-worker browser-check-worker`.
 
 ## Second look
 
-A value that differs from the Baseline is read once more before it counts. The check worker records nothing yet: it puts the job `{"watchId","dueAt","secondLook":true}` back on the `plain-check` queue with a delay, deletes the first job and takes other work meanwhile. Under a backlog the second look can come later than the delay.
+A value that differs from the Baseline is read once more before it counts. The check worker records nothing yet: it puts the job `{"watchId","dueAt","secondLook":true}` back on its own queue with a delay, deletes the first job and takes other work meanwhile. Under a backlog the second look can come later than the delay.
 
 The second job reads the page again, and only this value is compared with the Baseline. With the Watch locked, and only if it is still Active:
 
@@ -98,7 +100,7 @@ The second job reads the page again, and only this value is compared with the Ba
 
 If the page cannot be read on the second look, it is a [Failure](#failures-and-broken-watches).
 
-`SECOND_LOOK_DELAY_SECONDS` sets the delay of the check worker: whole seconds from 0 to 900, 10 if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it, so locally it is 10; to try another value, add it to the `environment` of `check-worker`. The tests stop the stack's check worker and start their own with the delay they need.
+`SECOND_LOOK_DELAY_SECONDS` sets the delay of both check workers: whole seconds from 0 to 900, 10 if unset. A check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it, so locally it is 10; to try another value, add it to the `environment` of `check-worker` and `browser-check-worker`. The tests stop the stack's check worker and start their own with the delay they need.
 
 ## Failures and Broken Watches
 
@@ -108,14 +110,14 @@ After the 1st to 4th Failure in a row, the Watch is due again 15 minutes, 1 hour
 
 The 5th Failure in a row makes the Watch Broken. In one transaction it stores the reason, clears the next due time, keeps the Baseline and the observed value, and saves an [Alert](#alerts). Get Watch and the list show the reason only from then on. A Broken Watch is not checked again, does not count towards the limit of 20 and can only be deleted.
 
-`CHECK_RETRY_DELAYS_SECONDS` sets the four waits of the check worker: exactly four whole numbers from 0 to 86400 separated by commas, `900,3600,14400,43200` if unset. The check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it; to try other values, add it to the `environment` of `check-worker`.
+`CHECK_RETRY_DELAYS_SECONDS` sets the four waits of both check workers: exactly four whole numbers from 0 to 86400 separated by commas, `900,3600,14400,43200` if unset. A check worker refuses to start on any other value, an empty one too. `compose.yaml` does not set it; to try other values, add it to the `environment` of `check-worker` and `browser-check-worker`.
 
 ## Duplicate and late jobs
 
 A job can arrive twice, late or out of order, and more than one scheduler can run. None of this gives a wrong result.
 
 - **Late:** a first look whose due time is more than 15 minutes old, by database time, reads no page and records nothing. It is logged and deleted. A second look is finished however old it is.
-- **One save:** the check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the failure count and what follows from the result (a retry time, the Broken status, or the Change and the new Baseline, with any Alert) are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
+- **One save:** a check worker locks the Watch and reads its status and Baseline again. A Watch that is gone or no longer Active gets nothing. The column `watches.last_used_due_at` holds the due time of the newest recorded Check, and a job that is not newer (to the microsecond) records nothing and is deleted. The Check, this time, the failure count and what follows from the result (a retry time, the Broken status, or the Change and the new Baseline, with any Alert) are saved together. If the Baseline changed while the page was read, so that a first look now differs, it takes a [second look](#second-look) instead.
 - **Detected only when saving:** a repeated or outdated job still loads the page, and a repeated first look can queue an extra second look.
 - **Deleting a Watch during a Check** is safe: the job finds no Watch and is deleted.
 - **Two schedulers:** a run skips the Watches that another run has locked.
@@ -125,7 +127,7 @@ A job can arrive twice, late or out of order, and more than one scheduler can ru
 
 Each Change, and each Watch that becomes [Broken](#failures-and-broken-watches), produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. No real email is sent yet.
 
-- The check worker saves a row in `alerts` (Watch, type `change` or `broken`, the Change or none, created time, and the [state of sending](#retries)) in the same transaction as the Change or the Broken status, and notifies the Postgres channel `alerts`. A Change has at most one Alert, and a Watch at most one `broken` Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
+- A check worker saves a row in `alerts` (Watch, type `change` or `broken`, the Change or none, created time, and the [state of sending](#retries)) in the same transaction as the Change or the Broken status, and notifies the Postgres channel `alerts`. A Change has at most one Alert, and a Watch at most one `broken` Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
 - The `alert-sender` (`npm run start:alert-sender`, entry point `server/src/alert-sender.ts`) is a container from the same image as the API, with no port. It sends due Alerts, oldest first, when it starts, on each notification and on a backup timer. In one transaction it locks the oldest due Alert that nobody else holds, sends it, sets `sent_at` or records the failed attempt, and commits, so several senders can run.
 - A send that fails, or gets no answer in 5 seconds, is logged and [retried later](#retries), up to 5 attempts. The other Alerts are still sent.
 - A crash between sending and committing sends the email again. Only a failed send counts as an attempt, so an Alert that keeps causing a crash or a database error is retried without limit.
@@ -288,9 +290,9 @@ GOOGLE_CLIENT_ID=your-id.apps.googleusercontent.com
 
 The default password, secret and client ID are dummies for local use. Never reuse them in the cloud.
 
-The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler and the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check worker also refuses an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look) or [`CHECK_RETRY_DELAYS_SECONDS`](#failures-and-broken-watches), and the Alert sender an invalid [setting of its own](#alerts).
+The API refuses to start if `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_NAME`, `AUTH_TOKEN_SECRET`, `GOOGLE_CLIENT_ID` or `FIRST_CHECK_QUEUE_URL` is missing or invalid. The worker needs the database settings and `FIRST_CHECK_QUEUE_URL`, the scheduler the database settings, `PLAIN_CHECK_QUEUE_URL` and `BROWSER_CHECK_QUEUE_URL`, the check worker the database settings and `PLAIN_CHECK_QUEUE_URL`, the browser check worker the database settings and `BROWSER_CHECK_QUEUE_URL`, the Alert sender the database settings and [`FAKE_INBOX_URL`](#alerts), and the migration step only the database settings. The check workers also refuse an invalid [`SECOND_LOOK_DELAY_SECONDS`](#second-look) or [`CHECK_RETRY_DELAYS_SECONDS`](#failures-and-broken-watches), the worker and the browser check worker an invalid [`BROWSER_RESTART_AFTER_PAGES`](#worker), and the Alert sender an invalid [setting of its own](#alerts).
 
-`FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` of the queue of scheduled Checks. Locally, `compose.yaml` sets it, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+`FIRST_CHECK_QUEUE_URL` is the address of the first Check queue, and `PLAIN_CHECK_QUEUE_URL` and `BROWSER_CHECK_QUEUE_URL` of the two queues of scheduled Checks. Locally, `compose.yaml` sets them, with `SQS_ENDPOINT` (the local queue, left unset in the cloud), `AWS_REGION` and the dummy `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 ### Test mode
 
@@ -332,7 +334,7 @@ npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025, 8081 and 8082 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). The browser tests (`tests/41-browser-first-check.test.mjs`) add a second one, `tests/step-shop` (`tests/compose.step-shop.yaml`, port 8082). `tests/42-browser-page-cases.test.mjs` uses it too. All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025, 8081 and 8082 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). The browser tests (`tests/41-browser-first-check.test.mjs`) add a second one, `tests/step-shop` (`tests/compose.step-shop.yaml`, port 8082). `tests/42-browser-page-cases.test.mjs` and the tests of scheduled browser Checks (`tests/43` to `tests/45`) use it too. All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
 
 ## CI
 

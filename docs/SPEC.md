@@ -125,7 +125,6 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - The Pending Watch is committed before its job is queued. If queuing fails, the request fails and the Watch is removed (proposed).
 - First Checks have their own queue with reserved capacity, consumed by browser-capable workers (proposed).
 - The worker tries a plain request, and uses the browser if the selector matches no element or several, or the text is empty; not for any other reason. The method is saved with the first value and is then fixed.
-- Until scheduled Checks can use the browser (ticket #20), a Watch read by the browser fails them and becomes Broken after about 17 hours, with an Alert.
 - A first Check is not retried after a page problem. The Watch stays Pending with the reason (proposed).
 - A first Check result is stored only if the Watch is still Pending and has none (proposed).
 - Confirmation makes the observed value the Baseline, makes the Watch Active and sets the first due time at a random point within the interval.
@@ -134,12 +133,16 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 ### Scheduling
 - Runs every minute. A run claims the current calendar minute, by database time, in the scheduler record; only one run per minute proceeds. Using the calendar minute is proposed, to avoid skipping a run that starts slightly early.
 - It works in batches of up to 10 (batch size proposed), each in its own transaction: lock due Active Watches oldest first, skipping locked ones, send, set the next due time for those sent, commit.
+- Each job goes to the queue of the Watch's reading method: `plain-check` or `browser-check`. An Active Watch with no saved method counts as plain.
+- A queue is broken when every send to it in one batch fails, even if that was a single job. Its Watches are left out of later batches in that run and wait for the next minute; the other queue is still filled.
 - At most 60 Watches per website per run, delayed 0 to 59 seconds. A website means the host name (proposed). Websites that reached the cap are left out of later batches in that run.
 - A job carries the Watch identifier and its original due time.
-- The send call has a timeout and the database ends idle transactions after 30 seconds.
+- The send call has a timeout and the database ends idle transactions after 30 seconds. A batch of slow, failing sends is ended by that limit, which frees its locks. The exception: while due Watches of both reading methods wait, the scheduler keeps the transaction busy, so that a broken queue cannot starve the other; a batch's locks can then last about 50 seconds.
 - The scheduler also deletes expired Pending Watches and old Checks in small batches.
 
 ### Processing a Check
+- Plain-request workers take `plain-check` jobs and browser workers take `browser-check` jobs, apart from the browser workers that take first Checks. Both follow the same rules below; only the reading differs. A job for a Watch of the other method is dropped with a warning, and a Watch never switches method.
+- A browser worker reads one page at a time. A browser that crashes or cannot start is our own error.
 - Drop the job if the Watch is gone or not Active. Skip a first look if its due time is more than one interval old (threshold proposed). A second look is finished however old it is.
 - Read the element. The selector must match exactly one element.
 - If the page cannot be read on this first look, it is a Failure at once, with no second look. A first look equal to the Baseline ends the Check.
@@ -149,7 +152,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - Equal to the Baseline on either look: reset the failure count and change nothing else.
 - Page problem on either look: increase the failure count and retry after 15 minutes, 1 hour, 4 hours, then 12 hours, counted from when the Failure is saved. The fifth consecutive Failure makes the Watch Broken, stores its reason, clears the next due time and creates an Alert. The reason is shown to the User only once the Watch is Broken. A value over 2,000 characters on a scheduled Check is a Failure too (`value_too_long`).
 - `CHECK_RETRY_DELAYS_SECONDS` sets the four waits: default `900,3600,14400,43200`, each from 0 to 86400.
-- Our own errors save nothing. The job is redelivered up to 3 times, 2 minutes apart, then dead-lettered with an alarm: `first-check` jobs to `first-check-dead`, `plain-check` jobs to `plain-check-dead`. This applies to first Checks and to both looks of a scheduled Check; a second look is a job with tries of its own. Unrecognised errors count as our own.
+- Our own errors save nothing. The job is redelivered up to 3 times, 2 minutes apart, then dead-lettered with an alarm: `first-check` jobs to `first-check-dead`, `plain-check` jobs to `plain-check-dead`, `browser-check` jobs to `browser-check-dead`. This applies to first Checks and to both looks of a scheduled Check; a second look is a job with tries of its own. Unrecognised errors count as our own.
 - Errors are told apart by kind. While a page is requested and downloaded, a failed request, a broken download and a timeout are problems with the page; anything else is our own error.
 - The queue counts deliveries, so a worker that stops while holding a job uses up one. A dead-lettered job is kept for 14 days and nothing sends it again. A scheduled Watch stays Active and is checked at the next interval; after a first Check it stays Pending with no value and no reason.
 - Job visibility timeout is 2 minutes.
@@ -171,6 +174,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 | Value too long (`value_too_long`) | The element's text is over 2,000 characters |
 
 - Limits: 30 seconds, 5 MB page, no images, video or fonts, a fresh browser context per Check, browser restart every 100 pages.
+- Each browser worker counts its own reads, failed ones too, and closes its browser between reads after `BROWSER_RESTART_AFTER_PAGES` of them (default 100, at least 1); the next read starts a new one.
 - Internal, loopback and link-local addresses are refused, including after redirects and for browser sub-requests. The connection uses the address that was checked (proposed). Network rules form a second layer.
 - Website access is paced by the scheduler only.
 

@@ -1,6 +1,7 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type Browser, chromium, errors, type Page } from 'playwright';
+import { BROWSER_RESTART_AFTER_PAGES } from './browser-restart-settings.js';
 import { resultOfText, type TextResult } from './page-text.js';
 import { ACCEPT_LANGUAGE, type ReadPage, reasonOfAnswer, TIMEOUT_MS, USER_AGENT } from './read-page.js';
 
@@ -92,30 +93,44 @@ async function readIn(page: Page, address: string, selector: string): Promise<Te
   return readElement(page, selector, deadline);
 }
 
-// Reads pages in one Chromium, started when first needed and kept running. Made for one read at a
-// time, as the worker does.
+// One read, in a context of its own: no cookies or storage are kept.
+async function readWith(browser: Browser, address: string, selector: string): Promise<TextResult> {
+  const context = await browser.newContext({
+    userAgent: USER_AGENT,
+    extraHTTPHeaders: { 'Accept-Language': ACCEPT_LANGUAGE },
+    acceptDownloads: false,
+  });
+  try {
+    const page = await context.newPage();
+    let crashed = false;
+    page.on('crash', () => (crashed = true));
+    const result = await readIn(page, address, selector);
+    // A crash can look like a page that does not load or lacks the element.
+    if (!result.ok && (crashed || !browser.isConnected())) throw new Error('The browser crashed');
+    return result;
+  } finally {
+    await context.close();
+  }
+}
+
+// Reads pages in one Chromium, started when first needed and kept running for a number of reads. Made
+// for one read at a time, as the workers do.
 @Injectable()
 export class BrowserPageReader implements OnModuleDestroy {
   private browser?: Browser;
+  // Reads of the current browser, failed ones too.
+  private reads = 0;
+
+  constructor(@Inject(BROWSER_RESTART_AFTER_PAGES) private readonly restartAfter: number) {}
 
   readonly readPage: ReadPage = async (address, selector) => {
     const browser = await this.running();
-    // A context of its own for each read: no cookies or storage are kept.
-    const context = await browser.newContext({
-      userAgent: USER_AGENT,
-      extraHTTPHeaders: { 'Accept-Language': ACCEPT_LANGUAGE },
-      acceptDownloads: false,
-    });
     try {
-      const page = await context.newPage();
-      let crashed = false;
-      page.on('crash', () => (crashed = true));
-      const result = await readIn(page, address, selector);
-      // A crash can look like a page that does not load or lacks the element.
-      if (!result.ok && (crashed || !browser.isConnected())) throw new Error('The browser crashed');
-      return result;
+      return await readWith(browser, address, selector);
     } finally {
-      await context.close();
+      // Closed between reads, so that none is cut off. The next read starts a new one.
+      this.reads += 1;
+      if (this.reads >= this.restartAfter) await this.close();
     }
   };
 
@@ -125,11 +140,18 @@ export class BrowserPageReader implements OnModuleDestroy {
       // Playwright would close the browser on a signal, in the middle of the job that the worker
       // still finishes. The worker closes it itself afterwards.
       this.browser = await chromium.launch({ handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false });
+      this.reads = 0;
     }
     return this.browser;
   }
 
+  private async close() {
+    const browser = this.browser;
+    this.browser = undefined;
+    await browser?.close();
+  }
+
   async onModuleDestroy() {
-    await this.browser?.close();
+    await this.close();
   }
 }
