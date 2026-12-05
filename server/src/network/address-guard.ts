@@ -76,16 +76,41 @@ export function createAddressGuard(allowed: Set<string>) {
     });
   };
 
-  // A name that cannot be looked up in time is accepted: the first Check then finds it unreachable.
+  // Node looks names up on a small pool of threads, which only two lookups may use at once, and a
+  // lookup cannot be cancelled. So creation looks up one name at a time, and the other thread stays
+  // free for the database and the queue. These are the lookups still to be started.
+  const waiting = new Set<() => void>();
+  let looking = false;
+
+  function lookUpNext() {
+    const [start] = waiting;
+    if (looking || !start) return;
+    waiting.delete(start);
+    looking = true;
+    start();
+  }
+
+  // A name that is not looked up in time, the wait for its turn included, is accepted: the first
+  // Check checks it again.
   async function refusesAtCreation(host: string): Promise<boolean> {
     const name = withoutBrackets(host);
     if (isIP(name)) return !isExempt(name) && !isPublicAddress(name);
     return new Promise((resolve) => {
-      const timer = setTimeout(resolve, CREATION_LOOKUP_MS, false);
-      lookup(name, { all: true }, (error) => {
+      const start = () =>
+        lookup(name, { all: true }, (error) => {
+          answer(error instanceof AddressNotAllowedError);
+          looking = false;
+          lookUpNext();
+        });
+      // One that has not started by now never does.
+      const answer = (refused: boolean) => {
         clearTimeout(timer);
-        resolve(error instanceof AddressNotAllowedError);
-      });
+        waiting.delete(start);
+        resolve(refused);
+      };
+      const timer = setTimeout(answer, CREATION_LOOKUP_MS, false);
+      waiting.add(start);
+      lookUpNext();
     });
   }
 
