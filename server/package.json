@@ -12,6 +12,7 @@
     "start:worker:dev": "exec nest start --watch --entryFile worker --no-shell",
     "start:scheduler": "nest start --entryFile scheduler",
     "start:check-worker": "nest start --entryFile check-worker",
+    "start:browser-check-worker": "exec nest start --entryFile browser-check-worker --no-shell",
     "start:alert-sender": "nest start --entryFile alert-sender",
     "scheduler:once": "node dist/scheduler-once.js",
     "migration:generate": "npm run build && typeorm migration:generate -d dist/database/data-source.js",

@@ -1,4 +1,4 @@
-# Image for local development, for every service but the worker (see Dockerfile.worker).
+# Image for local development, for every service without a browser (see Dockerfile.worker).
 FROM node:24-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./

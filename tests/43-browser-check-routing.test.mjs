@@ -15,7 +15,7 @@ import {
   BROWSER, BROWSER_WORKER, PLAIN, closeBrowserCheckClient, insertMethodWatch, purge, quietScheduler, stackFiles,
   stopServices, takeFrom,
 } from './browser-check-helpers.mjs';
-import { setAnswers } from './browser-helpers.mjs';
+import { requestCount, setAnswers } from './browser-helpers.mjs';
 import { attributesOf, closeDeadLetterClient } from './dead-letter-helpers.mjs';
 import { closeQueueClient, watchRow } from './first-check-helpers.mjs';
 import { cleanup, composeOk, waitFor, withSettings } from './helpers.mjs';
@@ -175,6 +175,23 @@ test('[R19] a browser-check queue that never answers does not stop the plain Wat
   const plainBefore = await duesOf(plain);
   // With no endpoint, each queue is reached at its own address.
   await runWith({ SQS_ENDPOINT: null, BROWSER_CHECK_QUEUE_URL: hanging.address });
+  await assertSentAndMoved(PLAIN, plain, plainBefore, 'browser-check hanging');
+  assert.deepEqual(await duesOf(browser), browserBefore);
+});
+
+// The queue client posts to the root of the queue's host, not to the path of the queue URL, so only a
+// root that hangs makes each send run into its time limit.
+test('[R19] sends that each run into the 5 s limit, for longer than the database lets a transaction be idle, do not lose the plain Watches', async () => {
+  await fresh();
+  const hanging = await setAnswers([{ hang: true }], '');
+  const browser = await dueWatches('browser', 8, 60);
+  const plain = await dueWatches('plain', 2, 30);
+  const browserBefore = await duesOf(browser);
+  const plainBefore = await duesOf(plain);
+  const began = Date.now();
+  await runWith({ SQS_ENDPOINT: null, BROWSER_CHECK_QUEUE_URL: hanging.address });
+  assert.ok(Date.now() - began >= 40_000, 'the sends did not hang');
+  assert.ok((await requestCount('')) >= 8, 'the sends did not reach the hanging queue');
   await assertSentAndMoved(PLAIN, plain, plainBefore, 'browser-check hanging');
   assert.deepEqual(await duesOf(browser), browserBefore);
 });

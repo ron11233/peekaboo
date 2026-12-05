@@ -1,5 +1,5 @@
-# Image of the worker only: it also holds Chromium, which needs Debian rather than Alpine. The other
-# services use Dockerfile.
+# Image of the two workers with a browser, worker and browser-check-worker: it also holds Chromium,
+# which needs Debian rather than Alpine. The other services use Dockerfile.
 FROM node:24-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
