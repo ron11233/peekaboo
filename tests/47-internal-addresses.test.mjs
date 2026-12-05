@@ -270,8 +270,8 @@ test('[R5][R6][R7] a redirect to an internal address is address_not_allowed in p
     ['a link-local address', [redirect(`http://${LINK_LOCAL}:8080/link-local`)]],
     ['a decimal address', [redirect(`http://${decimal}:8080/decimal`)]],
     ['HTTPS', [redirect(`https://${internalIp}:9000/tls`)]],
-    ['loopback', [redirect('http://127.0.0.1:1/loopback')]],
-    ['IPv6 loopback', [redirect('http://[::1]:1/loopback')]],
+    ['loopback', [redirect('http://127.0.0.1:81/loopback')]],
+    ['IPv6 loopback', [redirect('http://[::1]:81/loopback')]],
     ['a second step', [redirect(hop.address)]],
   ], 1);
   await assertInternalUntouched('plain reading');
@@ -292,8 +292,8 @@ test('[R5][R6] a redirect or a script that sends the browser to an internal addr
     ['a name', [nothing, redirect('http://internal:8080/by-name')]],
     ['a link-local address', [nothing, redirect(`http://${LINK_LOCAL}:8080/link-local`)]],
     ['HTTPS', [nothing, redirect(`https://${internalIp}:9000/tls`)]],
-    ['loopback', [nothing, redirect('http://127.0.0.1:1/loopback')]],
-    ['localhost', [nothing, redirect('http://localhost:1/loopback')]],
+    ['loopback', [nothing, redirect('http://127.0.0.1:81/loopback')]],
+    ['localhost', [nothing, redirect('http://localhost:81/loopback')]],
     ['a second step', [nothing, redirect(hop.address)]],
     ['a script', [nothing, navigate(`http://${internalIp}:8080/by-script`)]],
     ['a script over HTTPS', [nothing, navigate(`https://${internalIp}:9000/by-script`)]],
@@ -583,9 +583,11 @@ async function recreate(services, settings) {
   const lines = Object.entries(settings)
     .map(([key, value]) => `      ${key}: ${value === null ? '!reset null' : JSON.stringify(value)}`).join('\n');
   writeFileSync(override, `services:\n${services.map((service) => `  ${service}:\n    environment:\n${lines}\n`).join('')}`);
+  // Compose ignores `!reset` for a key that compose.fake-shop.yaml adds, so leave that file out.
+  const base = settings[SETTING] === null ? [path('compose.yaml')] : files();
   try {
     // After the other files, so that it wins over their settings.
-    await composeOk(['up', '-d', '--no-deps', '--force-recreate', ...services], { files: [...files(), override] });
+    await composeOk(['up', '-d', '--no-deps', '--force-recreate', ...services], { files: [...base, override] });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
