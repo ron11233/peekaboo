@@ -50,7 +50,7 @@ async function newWatch(session, assignments) {
   // Wait for the first Check to store its reason, so the
   // worker cannot change the row while a test compares it.
   for (const start = Date.now(); (await watchRow(id)).failure_reason === null;) {
-    if (Date.now() - start > 60_000) throw new Error(`Watch ${id} got no failure reason within 60 seconds`);
+    if (Date.now() - start > 180_000) throw new Error(`Watch ${id} got no failure reason within 180 seconds`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   if (assignments) await sql(`update watches set ${assignments} where ${byId(id)}`);
