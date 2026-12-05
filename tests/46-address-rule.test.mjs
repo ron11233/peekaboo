@@ -17,6 +17,7 @@
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
 import { test } from 'node:test';
 
 const load = () => import('../server/src/network/address-guard.ts');
@@ -233,3 +234,80 @@ test('[R2][R22] localhost, and a name under it, is refused without being looked 
   }, { hang: true });
   assert.equal(await createAddressGuard(new Set(['localhost'])).refusesAtCreation('localhost'), false);
 });
+
+// DNS itself is replaced too from here on, so that nothing depends on how a real server answers.
+
+// Replaces the questions to DNS and the network interfaces of the machine. `a` and `aaaa` are the
+// answers: a list of addresses, an error code, or 'silent' for none until the question is given up.
+async function withDns({ a, aaaa, interfaces = ['IPv4'] }, body) {
+  const { prototype } = dns.promises.Resolver;
+  const original = { resolve4: prototype.resolve4, resolve6: prototype.resolve6, cancel: prototype.cancel };
+  const { networkInterfaces } = os;
+  const silent = new Map();
+  const fail = (code) => Object.assign(new Error(`query ${code}`), { code });
+  const answer = (given) => async function () {
+    if (Array.isArray(given)) return given;
+    if (given !== 'silent') throw fail(given);
+    return new Promise((_, reject) => silent.set(this, [...(silent.get(this) ?? []), reject]));
+  };
+  prototype.resolve4 = answer(a);
+  prototype.resolve6 = answer(aaaa);
+  prototype.cancel = function () {
+    for (const reject of silent.get(this) ?? []) reject(fail('ECANCELLED'));
+  };
+  const own = { internal: true, family: 'IPv4', address: '127.0.0.1' };
+  const outside = { IPv4: '172.20.0.9', IPv6: '2001:db9::9' };
+  // A link-local address, which every interface has, gives no way to the internet.
+  const linkLocal = { internal: false, family: 'IPv6', address: 'fe80::1' };
+  os.networkInterfaces = () => ({
+    lo: [own],
+    eth0: [linkLocal, ...interfaces.map((family) => ({ internal: false, family, address: outside[family] }))],
+  });
+  syncBuiltinESMExports();
+  // Keeps the process alive while nothing else would.
+  const alive = setTimeout(() => {}, 12_000);
+  try {
+    return await body();
+  } finally {
+    clearTimeout(alive);
+    Object.assign(prototype, original);
+    os.networkInterfaces = networkInterfaces;
+    syncBuiltinESMExports();
+  }
+}
+
+const V4 = '93.184.216.34';
+const V6 = '2606:4700:4700::1111';
+// As `net.connect` asks: only addresses of a kind that the machine can reach.
+const connecting = { all: true, hints: dns.ADDRCONFIG };
+const given = (found) => found.address.map(({ address }) => address);
+
+test('[R10][R13] a connection gets addresses only of a kind the machine has: no IPv6 address without IPv6', async () => {
+  const { createAddressGuard } = await load();
+  const guard = createAddressGuard(new Set());
+  const answers = { a: [V4], aaaa: [V6] };
+  await withDns(answers, async () => assert.deepEqual(given(await lookedUp(guard, 'dual.test', connecting)), [V4]));
+  await withDns({ ...answers, interfaces: ['IPv4', 'IPv6'] }, async () =>
+    assert.deepEqual(given(await lookedUp(guard, 'dual.test', connecting)), [V4, V6]));
+  // A name with only IPv6 keeps it: the connection then fails as it did before.
+  await withDns({ a: 'ENODATA', aaaa: [V6] }, async () =>
+    assert.deepEqual(given(await lookedUp(guard, 'v6.test', connecting)), [V6]));
+  // An internal IPv6 address refuses the name all the same, though it would not be connected to.
+  const { AddressNotAllowedError } = await load();
+  await withDns({ a: [V4], aaaa: ['fd00::1'] }, async () => {
+    assert.ok((await lookedUp(guard, 'mixed6.test', connecting)).error instanceof AddressNotAllowedError);
+    assert.equal(await guard.refusesAtCreation('mixed6.test'), true);
+  });
+});
+
+for (const failure of ['ESERVFAIL', 'ECONNREFUSED', 'EREFUSED', 'ETIMEOUT', 'silent']) {
+  test(`[R10][R22] when DNS answers ${failure}, the lookup of Node is used, and its addresses are checked`, { timeout: 15_000 }, async () => {
+    const { createAddressGuard, AddressNotAllowedError } = await load();
+    const guard = createAddressGuard(new Set());
+    await withDns({ a: failure, aaaa: failure }, () => withLookup(async () => {
+      assert.deepEqual((await lookedUp(guard, 'public.test', { all: true })).address, addressesOf('public.test'));
+      assert.ok((await lookedUp(guard, 'private.test', { all: true })).error instanceof AddressNotAllowedError);
+      assert.equal(await guard.refusesAtCreation('private.test'), true);
+    }));
+  });
+}
