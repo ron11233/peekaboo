@@ -274,6 +274,16 @@ Newest last.
 - **Known risk:** I haven't checked that a subagent can use Monitor; if it can't, `qa` is back to having no way to wait, and the report file is the only protection. The report file lives in the home folder and can go stale between tickets.
 - **Result:** Not yet observed.
 
+### 27. Added the `ron-short-flow` skill
+
+- **Date:** 2026-12-05
+- **File:** `.claude/skills/ron-short-flow/SKILL.md`
+- **Problem:** I wanted the same flow as `ron-flow` without the tests-first phase, going straight to developer, QA and reviewer. I gave no reason when I asked.
+- **Change:** A second skill, copied from `ron-flow`, with no separate tests step and no test review. The developer writes tests and code in one run, then QA and the reviewer check it, for up to 3 rounds. Enrichment, preview, result report, pull request and CI wait are unchanged. `ron-flow` and the agents are unchanged.
+- **Design choice:** A separate skill, so I choose per ticket. The developer is still test-first, and its test commit is still frozen. The reviewer is told that the tests had no separate review. A tests only ticket now also gets the code reviewer, which `ron-flow` doesn't run for it.
+- **Known risk:** A weak or wrong test is found only after the code is written. Because the test commit is frozen, fixing one then needs my approval. The two skills share most of their text, so a later change to one has to be copied to the other.
+- **Result:** Not yet observed.
+
 ## Design trade-offs
 
 Product decisions I worked through with the agent, apart from the changes to the agents above.
