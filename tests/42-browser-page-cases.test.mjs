@@ -14,7 +14,7 @@ import {
   startBrowserStack, watchOn,
 } from './browser-helpers.mjs';
 import { LONG_POLL_LEFTOVER, closeQueueClient, watchRow, withShop } from './first-check-helpers.mjs';
-import { cleanup, composeOk, inspect, logs, sleep, waitFor } from './helpers.mjs';
+import { cleanup, composeOk, inspect, logs, path, sleep, waitFor } from './helpers.mjs';
 
 let stack;
 const started = () => (stack ??= startBrowserStack());
@@ -93,17 +93,18 @@ test('[R7] an address that the browser treats as a download is element_not_found
 test('[R17] the worker of compose.yaml, stopped during a browser read, finishes the job and exits cleanly', async () => {
   await started();
   const recreate = (options) => composeOk(['up', '-d', '--no-deps', '--force-recreate', 'worker'], options);
+  const asInCompose = { files: [...withShop(), path('tests', 'compose.worker-source.yaml')] };
   // A long poll that the old worker left open would take the job.
   await composeOk(['stop', 'worker'], { files: withShop() });
   await sleep(LONG_POLL_LEFTOVER);
   try {
-    await recreate();
+    await recreate(asInCompose);
     await waitFor('the worker to start', async () => (await logs('worker')).includes('Worker started'), 120_000);
     // The value appears 3 s after load, well within the 10 s that a stop allows.
     const page = await setAnswers([{ body: scripted('<div id="t"></div>', later(3000, setText('finished'))) }]);
     const { id } = await watchOn(page.address);
     await waitFor('the browser to load the page', async () => (await requestCount(page.path)) === 2, 60_000);
-    await composeOk(['stop', 'worker']);
+    await composeOk(['stop', 'worker'], asInCompose);
     const { State } = await inspect('worker');
     assertValue(await watchRow(id), 'finished', 'browser', 'the job that was being handled');
     assert.deepEqual([State.Status, State.ExitCode], ['exited', 0]);
