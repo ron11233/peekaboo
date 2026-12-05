@@ -4,7 +4,7 @@
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { pipeline } from 'node:stream';
-import { AddressNotAllowedError, withoutBrackets, type AddressGuard } from './address-guard.js';
+import { AddressNotAllowedError, LookupFault, withoutBrackets, type AddressGuard } from './address-guard.js';
 
 // As much as Chromium accepts; Node's default of 16 KB would break some sites.
 const MAX_HEADER_BYTES = 256 * 1024;
@@ -64,6 +64,7 @@ export class BrowserProxy {
 
   // The status for a target that could not be connected to.
   private statusOf(error: Error, host: string): 403 | 502 {
+    if (error instanceof LookupFault) this.fault = error;
     if (!(error instanceof AddressNotAllowedError)) return 502;
     this.refused.add(host);
     return 403;

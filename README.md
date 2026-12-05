@@ -86,7 +86,11 @@ Only public internet addresses are read, on any port; the ranges are in `server/
 - Each of the two browser workers has a small proxy of its own (`server/src/network/browser-proxy.ts`), listening on `127.0.0.1` on a random port. The browser sends everything through it, `localhost` included, and the proxy applies the same check. WebRTC is limited to what goes through the proxy.
 - A refused page, redirects included, is `address_not_allowed`. A refused part of a page (script, image, `fetch`, WebSocket) is blocked and the page is still read.
 
-Create Watch looks up one name at a time, because Node has only two threads for slow lookups and the database needs one too. The 5 seconds include the wait for a turn. So while names that are slow to look up keep arriving, other names may be accepted unchecked; their first Check still refuses an internal address.
+**How a name is looked up.** Node's own lookup has only two threads for slow names, shared with the database and the queue, and cannot be cancelled. So the check asks DNS first, in a way that uses no thread (2 seconds, then once more for 4; Create Watch waits at most 5). Names that are slow to look up therefore delay neither other names nor the service.
+
+- Only a name that DNS says it does not know goes on to Node's lookup, which also reads the hosts file. These run one at a time, and one that has waited 5 seconds for its turn is given up.
+- `localhost` and names under it are refused without a lookup.
+- So for a name that is both in DNS and in the hosts file, DNS counts.
 
 `ALLOWED_INTERNAL_HOSTS` is for tests only: a comma-separated list of host names (any letter case) that are not checked, on any port. It is unset by default, and `compose.yaml` does not set it; the tests add their fake shops with it (`tests/compose.fake-shop.yaml`). The API, the worker and both check workers log a warning when it is set, and refuse to start if it is set while `NODE_ENV` is `production`.
 
@@ -275,7 +279,7 @@ A signed-in User creates a Watch, reads it back, confirms its value, lists their
   | Status | `reason` | When |
   |---|---|---|
   | 400 | `invalid_input` | `pageAddress` and `selector` are not non-empty text, or `alternativeSelectors` is not a list of non-empty text (the message names the field); the address is not a web address the URL parser accepts; the selector is not valid CSS. Extra fields are ignored |
-  | 422 | `address_not_allowed` | the scheme is not `http` or `https` (any letter case), or the address has a user name or password, or its host is, or resolves to, an [address that is not public](#internal-addresses). A name that can't be looked up within 5 seconds is accepted. The API looks up [one name at a time](#internal-addresses). This last check comes before the limits |
+  | 422 | `address_not_allowed` | the scheme is not `http` or `https` (any letter case), or the address has a user name or password, or its host is, or resolves to, an [address that is not public](#internal-addresses). A name that can't be looked up within 5 seconds is accepted. This last check comes before the limits |
   | 500 | `first_check_not_queued` | the first Check could not be queued |
 
   The address is stored exactly as sent. A body that is not valid JSON gets a 400 with a message only.
@@ -349,7 +353,7 @@ npm ci
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025, 8081, 8082, 8083 and 8084 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). The browser tests (`tests/41-browser-first-check.test.mjs`) add a second one, `tests/step-shop` (`tests/compose.step-shop.yaml`, port 8082). `tests/42-browser-page-cases.test.mjs` and the tests of scheduled browser Checks (`tests/43` to `tests/45`) use it too. The tests of address blocking (`tests/47-internal-addresses.test.mjs`) add `tests/compose.internal-net.yaml`: a server that must never be reached, and one on a network of its own with an address that counts as public (the subnets `11.22.33.0/24` and `169.254.77.0/24` must be free in Docker). `tests/48-slow-lookups.test.mjs` gives the API a resolver that does not answer (`tests/compose.slow-dns.yaml`, subnet `11.22.34.0/24`). All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025, 8081, 8082, 8083 and 8084 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). The browser tests (`tests/41-browser-first-check.test.mjs`) add a second one, `tests/step-shop` (`tests/compose.step-shop.yaml`, port 8082). `tests/42-browser-page-cases.test.mjs` and the tests of scheduled browser Checks (`tests/43` to `tests/45`) use it too. The tests of address blocking (`tests/47-internal-addresses.test.mjs`) add `tests/compose.internal-net.yaml`: a server that must never be reached, and one on a network of its own with an address that counts as public (the subnets `11.22.33.0/24` and `169.254.77.0/24` must be free in Docker). `tests/48-slow-lookups.test.mjs` gives the API and then the worker a resolver that does not answer (`tests/compose.slow-dns.yaml` and `tests/compose.slow-dns-worker.yaml`, subnet `11.22.34.0/24`). All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
 
 ## CI
 

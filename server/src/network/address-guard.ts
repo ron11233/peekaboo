@@ -1,12 +1,26 @@
 // Which addresses the service may connect to. Only public internet addresses, apart from the host
 // names in ALLOWED_INTERNAL_HOSTS, which is for tests. Only Node imports, so that the unit test can
 // load this file.
-import dns from 'node:dns';
+//
+// Node's own lookup (`dns.lookup`) runs on a small pool of threads, which only two lookups may use at
+// once and which cannot be cancelled, and the database and the queue need it too. A name that a page
+// or a User chose can take very long. So DNS is asked first, in a way that uses no thread and has a
+// time limit. Only a name that DNS does not know goes on to `dns.lookup`, which also reads the hosts
+// file, and only one at a time.
+import dns, { type LookupAddress, type LookupOptions } from 'node:dns';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 
 const SETTING = 'ALLOWED_INTERNAL_HOSTS';
 // For the lookup at creation.
 const CREATION_LOOKUP_MS = 5_000;
+// For a question to DNS: 2 seconds, then once more for 4.
+const DNS_OPTIONS = { timeout: 2_000, tries: 2 };
+// For the wait of a connection for its turn to use `dns.lookup`.
+const TURN_MS = 5_000;
+// What DNS answers for a name, or a kind of address, that it does not have.
+const NOT_IN_DNS = ['ENOTFOUND', 'ENODATA'];
+// These names always stand for this machine (RFC 6761).
+const LOCAL_NAME = /(^|\.)localhost\.?$/i;
 
 const list = (family: 'ipv4' | 'ipv6', ...subnets: string[]) => {
   const blocks = new BlockList();
@@ -40,6 +54,29 @@ export class AddressNotAllowedError extends Error {
   }
 }
 
+// `dns.lookup` threw instead of answering: a fault of our own, not of the name.
+export class LookupFault extends Error {
+  constructor(cause: unknown) {
+    super('A name could not be looked up because of a fault', { cause });
+    this.name = 'LookupFault';
+  }
+}
+
+// The addresses that DNS has for a name, IPv4 first, or none if it does not know the name. Fails if
+// DNS gives no address and no clear "no".
+async function askDns(host: string): Promise<LookupAddress[]> {
+  const resolver = new dns.promises.Resolver(DNS_OPTIONS);
+  const answers = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+  const addresses = answers.flatMap((answer, at) =>
+    answer.status === 'fulfilled' ? answer.value.map((address) => ({ address, family: at ? 6 : 4 })) : [],
+  );
+  if (addresses.length) return addresses;
+  for (const answer of answers) {
+    if (answer.status === 'rejected' && !NOT_IN_DNS.includes(answer.reason.code)) throw answer.reason;
+  }
+  return [];
+}
+
 export function readAllowedInternalHosts(env: NodeJS.ProcessEnv): Set<string> {
   const value = env[SETTING];
   if (value === undefined) return new Set();
@@ -63,22 +100,7 @@ export function createAddressGuard(allowed: Set<string>) {
     if (isIP(address) && !isExempt(address) && !isPublicAddress(address)) throw new AddressNotAllowedError(host);
   }
 
-  // The `lookup` option of a connection: it connects only to the addresses checked here. One
-  // non-public address among them refuses the name.
-  const lookup: LookupFunction = (host, options, callback) => {
-    dns.lookup(host, { ...options, all: true }, (error, addresses) => {
-      if (error) return callback(error, []);
-      if (!isExempt(host) && !addresses.every(({ address }) => isPublicAddress(address))) {
-        return callback(new AddressNotAllowedError(host), []);
-      }
-      if (options.all) callback(null, addresses);
-      else callback(null, addresses[0].address, addresses[0].family);
-    });
-  };
-
-  // Node looks names up on a small pool of threads, which only two lookups may use at once, and a
-  // lookup cannot be cancelled. So creation looks up one name at a time, and the other thread stays
-  // free for the database and the queue. These are the lookups still to be started.
+  // The `dns.lookup` calls still to be started, one at a time, so that the other thread stays free.
   const waiting = new Set<() => void>();
   let looking = false;
 
@@ -90,27 +112,74 @@ export function createAddressGuard(allowed: Set<string>) {
     start();
   }
 
-  // A name that is not looked up in time, the wait for its turn included, is accepted: the first
-  // Check checks it again.
+  const done = () => {
+    looking = false;
+    lookUpNext();
+  };
+
+  // `dns.lookup` in its turn. One that has not started when `giveUp` aborts never does.
+  function systemLookup(host: string, options: LookupOptions, giveUp: AbortSignal): Promise<LookupAddress[]> {
+    return new Promise((resolve, reject) => {
+      const drop = () => {
+        if (waiting.delete(start)) reject(giveUp.reason);
+      };
+      const start = () => {
+        giveUp.removeEventListener('abort', drop);
+        try {
+          dns.lookup(host, { ...options, all: true }, (error, addresses) => {
+            done();
+            if (error) reject(error);
+            else resolve(addresses);
+          });
+        } catch (error) {
+          reject(new LookupFault(error));
+          done();
+        }
+      };
+      if (giveUp.aborted) return reject(giveUp.reason);
+      giveUp.addEventListener('abort', drop);
+      waiting.add(start);
+      lookUpNext();
+    });
+  }
+
+  // The addresses of a name, all of them checked. One non-public address among them refuses the name.
+  async function checkedAddresses(host: string, options: LookupOptions, giveUp: AbortSignal) {
+    const exempt = isExempt(host);
+    if (!exempt && LOCAL_NAME.test(host)) throw new AddressNotAllowedError(host);
+    let addresses = await askDns(host);
+    if (!addresses.length) addresses = await systemLookup(host, options, giveUp);
+    if (!exempt && !addresses.every(({ address }) => isPublicAddress(address))) throw new AddressNotAllowedError(host);
+    return addresses;
+  }
+
+  // The `lookup` option of a connection: it connects only to the addresses checked here.
+  const lookup: LookupFunction = (host, options, callback) => {
+    checkedAddresses(host, options, AbortSignal.timeout(TURN_MS)).then(
+      (addresses) => {
+        if (options.all) callback(null, addresses);
+        else callback(null, addresses[0].address, addresses[0].family);
+      },
+      (error) => callback(error, []),
+    );
+  };
+
+  // A name that is not looked up in time is accepted: the first Check checks it again.
   async function refusesAtCreation(host: string): Promise<boolean> {
     const name = withoutBrackets(host);
     if (isIP(name)) return !isExempt(name) && !isPublicAddress(name);
     return new Promise((resolve) => {
-      const start = () =>
-        lookup(name, { all: true }, (error) => {
-          answer(error instanceof AddressNotAllowedError);
-          looking = false;
-          lookUpNext();
-        });
-      // One that has not started by now never does.
-      const answer = (refused: boolean) => {
-        clearTimeout(timer);
-        waiting.delete(start);
-        resolve(refused);
-      };
-      const timer = setTimeout(answer, CREATION_LOOKUP_MS, false);
-      waiting.add(start);
-      lookUpNext();
+      const giveUp = new AbortController();
+      const timer = setTimeout(() => {
+        giveUp.abort();
+        resolve(false);
+      }, CREATION_LOOKUP_MS);
+      checkedAddresses(name, {}, giveUp.signal)
+        .then(
+          () => resolve(false),
+          (error) => resolve(error instanceof AddressNotAllowedError),
+        )
+        .finally(() => clearTimeout(timer));
     });
   }
 
