@@ -221,3 +221,15 @@ test('[R22][R3] creation runs one lookup at a time, drops those that waited too 
     assert.deepEqual(await Promise.all(quick), Array.from({ length: 20 }, (_, number) => number % 2 === 1));
   });
 });
+
+test('[R2][R22] localhost, and a name under it, is refused without being looked up, unless exempt', async () => {
+  const { createAddressGuard, AddressNotAllowedError } = await load();
+  const guard = createAddressGuard(new Set());
+  await withLookup(async () => {
+    for (const host of ['localhost', 'LocalHost.', 'shop.localhost']) {
+      assert.equal(await guard.refusesAtCreation(host), true, host);
+      assert.ok((await lookedUp(guard, host, { all: true })).error instanceof AddressNotAllowedError, host);
+    }
+  }, { hang: true });
+  assert.equal(await createAddressGuard(new Set(['localhost'])).refusesAtCreation('localhost'), false);
+});

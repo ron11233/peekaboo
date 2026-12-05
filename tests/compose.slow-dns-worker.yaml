@@ -1,0 +1,8 @@
+# Added by the tests of slow name lookups (ticket #21), after compose.slow-dns.yaml. The worker, too,
+# asks slow-dns for every name that Docker does not know itself.
+services:
+  worker:
+    dns: [11.22.34.53]
+    networks:
+      default: {}
+      resolver: {}
