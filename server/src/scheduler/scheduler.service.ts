@@ -71,6 +71,14 @@ export class SchedulerService {
          ORDER BY next_due_at LIMIT ${BATCH_SIZE} FOR UPDATE SKIP LOCKED`,
         [failed, broken],
       );
+      // True when due Watches of both methods are waiting, in this batch or after it.
+      const [{ mixed }] = await manager.query(
+        `SELECT EXISTS (SELECT 1 FROM watches
+           WHERE status = 'active' AND next_due_at <= now() AND id <> ALL($1::uuid[])
+             AND coalesce(reading_method, 'plain') <> ALL($2::text[])
+             AND coalesce(reading_method, 'plain') <> $3) AS mixed`,
+        [failed, broken, due[0]?.method ?? null],
+      );
       let sent = 0;
       const reached = new Set<ReadingMethod>();
       const unreached = new Set<ReadingMethod>();
@@ -82,9 +90,10 @@ export class SchedulerService {
           failed.push(id);
           unreached.add(method);
           this.logger.warn(`Could not send the job of Watch ${id}: ${error instanceof Error ? error.message : error}`);
-          // A send can take 5 seconds to fail. The database ends a transaction left idle for 30, so
-          // a run of them must not stay silent: the other queue's Watches would be lost with it.
-          await manager.query('SELECT 1');
+          // A send can take 5 seconds to fail, and the database ends a transaction left idle for 30,
+          // which frees the locks and ends the run. With one method waiting that is wanted. With
+          // both, the transaction is kept busy, so that the other queue still gets its jobs.
+          if (mixed) await manager.query('SELECT 1');
           continue;
         }
         // The original due time plus a whole number of intervals: the first slot after now.

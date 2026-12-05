@@ -137,7 +137,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - A queue is broken when every send to it in one batch fails, even if that was a single job. Its Watches are left out of later batches in that run and wait for the next minute; the other queue is still filled.
 - At most 60 Watches per website per run, delayed 0 to 59 seconds. A website means the host name (proposed). Websites that reached the cap are left out of later batches in that run.
 - A job carries the Watch identifier and its original due time.
-- The send call has a timeout and the database ends idle transactions after 30 seconds.
+- The send call has a timeout and the database ends idle transactions after 30 seconds. A batch of slow, failing sends is ended by that limit, which frees its locks. The exception: while due Watches of both reading methods wait, the scheduler keeps the transaction busy, so that a broken queue cannot starve the other; a batch's locks can then last about 50 seconds.
 - The scheduler also deletes expired Pending Watches and old Checks in small batches.
 
 ### Processing a Check

@@ -196,6 +196,19 @@ test('[R19] sends that each run into the 5 s limit, for longer than the database
   assert.deepEqual(await duesOf(browser), browserBefore);
 });
 
+test('[R19] a whole batch of hanging browser sends does not lose the plain Watches that are due after that batch', async () => {
+  await fresh();
+  const hanging = await setAnswers([{ hang: true }], '');
+  // The first batch holds browser Watches only, and its 10 sends take about 50 s.
+  const browser = await dueWatches('browser', 10, 60);
+  const plain = await dueWatches('plain', 2, 30);
+  const browserBefore = await duesOf(browser);
+  const plainBefore = await duesOf(plain);
+  await runWith({ SQS_ENDPOINT: null, BROWSER_CHECK_QUEUE_URL: hanging.address });
+  await assertSentAndMoved(PLAIN, plain, plainBefore, 'browser-check hanging');
+  assert.deepEqual(await duesOf(browser), browserBefore);
+});
+
 // Kept last: LocalStack loses every queue.
 test('[R2] browser-check and browser-check-dead exist again after LocalStack restarts', async () => {
   await quiet();
