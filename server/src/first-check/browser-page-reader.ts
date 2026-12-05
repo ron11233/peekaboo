@@ -1,6 +1,8 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type Browser, chromium, errors, type Page } from 'playwright';
+import { BrowserProxy } from '../network/browser-proxy.js';
+import { addressGuard } from '../network/guard.js';
 import { BROWSER_RESTART_AFTER_PAGES } from './browser-restart-settings.js';
 import { resultOfText, type TextResult } from './page-text.js';
 import { ACCEPT_LANGUAGE, type ReadPage, reasonOfAnswer, TIMEOUT_MS, USER_AGENT } from './read-page.js';
@@ -13,9 +15,11 @@ const POLL_MS = 100;
 const LAST_LOOK_MS = 1_000;
 
 // A page that cannot be reached or does not load in time. Apart from a download (see `readIn`),
-// anything else, also a crash and anything unrecognised, is our own error.
+// anything else, also a crash, a proxy of ours that cannot be reached and anything unrecognised, is
+// our own error.
 const isPageProblem = (error: unknown): error is Error =>
-  error instanceof errors.TimeoutError || (error instanceof Error && error.message.includes('net::ERR_'));
+  error instanceof errors.TimeoutError ||
+  (error instanceof Error && error.message.includes('net::ERR_') && !error.message.includes('net::ERR_PROXY_'));
 
 // Runs in the page. `matches` is null for a selector that the browser rejects. Every match counts,
 // hidden ones too. The text is there only for exactly one visible element.
@@ -94,7 +98,8 @@ async function readIn(page: Page, address: string, selector: string): Promise<Te
 }
 
 // One read, in a context of its own: no cookies or storage are kept.
-async function readWith(browser: Browser, address: string, selector: string): Promise<TextResult> {
+async function readWith(browser: Browser, proxy: BrowserProxy, address: string, selector: string): Promise<TextResult> {
+  proxy.reset();
   const context = await browser.newContext({
     userAgent: USER_AGENT,
     extraHTTPHeaders: { 'Accept-Language': ACCEPT_LANGUAGE },
@@ -104,9 +109,20 @@ async function readWith(browser: Browser, address: string, selector: string): Pr
     const page = await context.newPage();
     let crashed = false;
     page.on('crash', () => (crashed = true));
+    // The host that the page itself was last asked from, after redirects and navigations.
+    let host = '';
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) host = new URL(request.url()).hostname;
+    });
     const result = await readIn(page, address, selector);
-    // A crash can look like a page that does not load or lacks the element.
-    if (!result.ok && (crashed || !browser.isConnected())) throw new Error('The browser crashed');
+    if (result.ok) return result;
+    // A crash or a fault of the proxy can look like a page that does not load or lacks the element.
+    if (crashed || !browser.isConnected()) throw new Error('The browser crashed');
+    if (proxy.fault) throw proxy.fault;
+    // So can a refusal. A refused part of the page, of another host, does not count.
+    if (proxy.refused.has(host)) {
+      return { ok: false, reason: 'address_not_allowed', problem: `${host} is at an address that is not allowed` };
+    }
     return result;
   } finally {
     await context.close();
@@ -118,15 +134,17 @@ async function readWith(browser: Browser, address: string, selector: string): Pr
 @Injectable()
 export class BrowserPageReader implements OnModuleDestroy {
   private browser?: Browser;
+  // All that the browser sends goes through it.
+  private proxy?: BrowserProxy;
   // Reads of the current browser, failed ones too.
   private reads = 0;
 
   constructor(@Inject(BROWSER_RESTART_AFTER_PAGES) private readonly restartAfter: number) {}
 
   readonly readPage: ReadPage = async (address, selector) => {
-    const browser = await this.running();
+    const { browser, proxy } = await this.running();
     try {
-      return await readWith(browser, address, selector);
+      return await readWith(browser, proxy, address, selector);
     } finally {
       // Closed between reads, so that none is cut off. The next read starts a new one.
       this.reads += 1;
@@ -135,14 +153,23 @@ export class BrowserPageReader implements OnModuleDestroy {
   };
 
   // Starts a browser if there is none, or the last one has died.
-  private async running(): Promise<Browser> {
+  private async running() {
+    const proxy = (this.proxy ??= await BrowserProxy.start(addressGuard));
     if (!this.browser?.isConnected()) {
       // Playwright would close the browser on a signal, in the middle of the job that the worker
       // still finishes. The worker closes it itself afterwards.
-      this.browser = await chromium.launch({ handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false });
+      this.browser = await chromium.launch({
+        handleSIGHUP: false,
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        // Loopback and link-local addresses too, which Chromium would otherwise reach directly.
+        proxy: { server: proxy.address, bypass: '<-loopback>' },
+        // WebRTC would otherwise send UDP past the proxy.
+        args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
+      });
       this.reads = 0;
     }
-    return this.browser;
+    return { browser: this.browser, proxy };
   }
 
   private async close() {
@@ -153,5 +180,7 @@ export class BrowserPageReader implements OnModuleDestroy {
 
   async onModuleDestroy() {
     await this.close();
+    this.proxy?.close();
+    this.proxy = undefined;
   }
 }

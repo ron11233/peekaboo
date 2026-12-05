@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { AccessTokenGuard, type AuthenticatedRequest } from '../auth/access-token.guard.js';
 import { isValidSelector } from '../first-check/page-text.js';
+import { addressGuard } from '../network/guard.js';
 import { type NewWatch, WatchesService } from './watches.service.js';
 
 // PostgreSQL cannot store a NUL character in text, so it is refused here instead of failing later.
@@ -72,8 +73,13 @@ export class WatchesController {
   constructor(private readonly watches: WatchesService) {}
 
   @Post()
-  create(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
-    return this.watches.create(request.userId, readNewWatch(body));
+  async create(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    const input = readNewWatch(body);
+    // After the other checks of the input, and before the limits: a refusal here is not counted.
+    if (await addressGuard.refusesAtCreation(new URL(input.pageAddress).hostname)) {
+      throw notAllowed('pageAddress is at an address that is not allowed');
+    }
+    return this.watches.create(request.userId, input);
   }
 
   // The User's own Watches of any status, newest first. No selector, no alternatives.
