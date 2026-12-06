@@ -25,7 +25,7 @@ import { BROWSER, closeBrowserCheckClient, takeFrom } from './browser-check-help
 import {
   PLAIN_POLL_LEFTOVER, closeQueueClient, createWatchOn, newSession, startFirstCheckStack, withShop,
 } from './first-check-helpers.mjs';
-import { cleanup, composeOk, sleep, sql, withSettings } from './helpers.mjs';
+import { cleanup, composeOk, path, sleep, sql, withSettings } from './helpers.mjs';
 import {
   clearSchedulerRecord, closeSchedulerQueueClient, insertDueSeries, insertWatch, plainQueueCounts, resetState,
   runScheduler, runSchedulerOk, takeJobs, theUser,
@@ -102,8 +102,9 @@ async function fresh() {
 
 const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
-// Inserts `count` due Active Watches on one website, a second apart, starting `hoursAgo` hours ago, and
-// returns their IDs oldest first. `method` is a reading method or a function of the position.
+// Inserts `count` due Active Watches on one website, a millisecond apart, starting `hoursAgo` whole
+// hours ago, and returns their IDs oldest first. Once sent, they are next due about 15 minutes from
+// now, so that a later run of the test does not find them due again. `method` is a reading method or a function of the position.
 async function insertOnWebsite(website, count, { hoursAgo = 3, method = 'plain', address } = {}) {
   const methodOf = typeof method === 'function' ? method : () => method;
   const rows = Array.from({ length: count }, (unused, n) => `(${n}, ${literal(methodOf(n))})`).join(', ');
@@ -112,7 +113,7 @@ async function insertOnWebsite(website, count, { hoursAgo = 3, method = 'plain',
       baseline, confirmed_at, next_due_at, reading_method)
     select ${literal(await theUser())}, ${address ? literal(address) : `'http://${website}/page-' || n`},
       ${website === null ? 'null' : literal(website)}, '#t', '{}', 'active', 'base', 'base', now() - interval '1 day',
-      date_trunc('second', now()) - interval '${hoursAgo} hours' + n * interval '1 second', m
+      date_trunc('second', now()) - interval '${hoursAgo} hours' + n * interval '1 millisecond', m
     from (values ${rows}) v(n, m) returning id, next_due_at)
     select id from i order by next_due_at`);
 }
@@ -248,7 +249,8 @@ test('[R5] a run refuses an unknown value of SCHEDULER_SPREAD_DELAYS, names it a
 test('[R4][R5] with the setting unset, right after a run the 60 jobs of one website are on the queue and most of them are delayed', async () => {
   await fresh();
   await insertOnWebsite('d.test', 61);
-  await withScheduler({ [SETTING]: null }, (files) => runSchedulerOk(files));
+  // compose.yaml alone leaves the setting unset, as a developer's stack does.
+  await runSchedulerOk([path('compose.yaml')]);
   const counts = await plainQueueCounts();
   assert.equal(counts.waiting + counts.inFlight + counts.delayed, CAP, `the queue does not hold 60 jobs: ${JSON.stringify(counts)}`);
   // Each second of delay is used once, so only the jobs whose second has passed during the run are visible.
