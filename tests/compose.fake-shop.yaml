@@ -13,6 +13,8 @@ services:
       ALLOWED_INTERNAL_HOSTS: fake-shop,step-shop
   scheduler:
     command: ['node', 'dist/scheduler.js']
+    environment:
+      SCHEDULER_SPREAD_DELAYS: 'off'
   check-worker:
     command: ['node', 'dist/check-worker.js']
     environment:
