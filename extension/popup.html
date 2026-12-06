@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Peekaboo</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; min-width: 240px; margin: 12px; }
+      h1 { font-size: 16px; margin: 0 0 8px; }
+      #message { color: #b00020; }
+    </style>
+  </head>
+  <body>
+    <h1>Peekaboo</h1>
+    <p id="signed-in" hidden></p>
+    <p id="message" role="status" hidden></p>
+    <button id="sign-in" type="button" hidden>Sign in with Google</button>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

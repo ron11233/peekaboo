@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Peekaboo",
+  "version": "0.1.0",
+  "description": "Watch a value on a web page and get an email when it changes.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt59V07uvo4m8+2/QdIppqcxWY+6bqk9AZTidIwrEPx+fjBGwMNd81dSEGNZggsZbE0tIr4WhEj5PUO/qIhpcmDSp/A6jdTgL1w8gU/MRT3dQA4u6ZWFP9cLEd6zjQeXxXR8+/+5WNbyIUrvcZ4QOnAh21D91C2aaIRVm6wzGjlNSXXpPF57kSxV3jXK2O/iuiALqO8ZxtWWypvFmRwqEScXLeWjdcPoNBwkn/qKp5WYYm65FCawfKCKteYIDDcrsc+EqlQu4LHNcYqJmHQz4YG1WLaTRdcdqmOElgZ5SgbI8DFkGpvaQZlZTn3m9agoP635da96KtS24vkoo776r0wIDAQAB",
+  "permissions": ["identity", "storage"],
+  "host_permissions": ["http://127.0.0.1:3000/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Peekaboo", "default_popup": "popup.html" }
+}
