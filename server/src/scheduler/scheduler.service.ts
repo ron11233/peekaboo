@@ -8,6 +8,24 @@ import { WEBSITE_CAP, randomStartSecond, readSpreadDelays, spreadDelay } from '.
 
 const BATCH_SIZE = 10;
 
+// Clean-up: each batch is its own transaction, and a run deletes at most 20 batches of each kind.
+const CLEANUP_BATCH_SIZE = 1000;
+const CLEANUP_MAX_BATCHES = 20;
+
+// Pending Watches created more than 24 hours ago, and Checks saved more than 7 days ago, oldest first.
+// Rows locked by someone else, such as a Confirm in progress, are skipped. Deleting a Watch also
+// deletes its Checks, Changes and Alerts.
+// The batch is picked once, in a materialized CTE. As a plain `IN (subquery)`, a nested-loop plan runs
+// the subquery again for each row, and SKIP LOCKED then also skips the rows this delete has just
+// removed and takes the next ones, so that one statement can delete every old row.
+const batchDelete = (table: string, condition: string) =>
+  `WITH batch AS MATERIALIZED (
+     SELECT id FROM ${table} WHERE ${condition}
+     ORDER BY created_at LIMIT ${CLEANUP_BATCH_SIZE} FOR UPDATE SKIP LOCKED)
+   DELETE FROM ${table} WHERE id IN (SELECT id FROM batch)`;
+const EXPIRED_PENDING_WATCHES = batchDelete('watches', `status = 'pending' AND created_at < now() - interval '24 hours'`);
+const OLD_CHECKS = batchDelete('checks', `created_at < now() - interval '7 days'`);
+
 interface DueWatch {
   id: string;
   due_at: string;
@@ -37,8 +55,9 @@ export class SchedulerService {
   }
 
   // One run: claims the current calendar minute (database time) and sends a job for each due Active
-  // Watch to the queue of its reading method, at most 60 per website. Only one run per minute
-  // proceeds. `stop` ends the run after the current batch.
+  // Watch to the queue of its reading method, at most 60 per website, then deletes expired Pending
+  // Watches and old Checks. Only one run per minute proceeds. `stop` ends the run after the current
+  // batch of jobs, without the clean-up.
   async runOnce(stop?: AbortSignal): Promise<void> {
     // For an UPDATE, the postgres driver answers [rows, number of rows].
     const [, claimed] = await this.dataSource.query(
@@ -70,7 +89,31 @@ export class SchedulerService {
       }
     }
     const cap = capped.length > 0 ? `, websites that reached the cap of ${WEBSITE_CAP}: ${capped.join(', ')}` : '';
-    this.logger.log(`Run done: ${sent} job(s) sent, ${failed.length} failed${cap}`);
+    let cleanup = '';
+    if (!stop?.aborted) {
+      const pending = await this.deleteInBatches('expired Pending Watches', EXPIRED_PENDING_WATCHES);
+      const checks = await this.deleteInBatches('old Checks', OLD_CHECKS);
+      cleanup = `, deleted ${pending} expired Pending Watch(es), ${checks} old Check(s)`;
+    }
+    this.logger.log(`Run done: ${sent} job(s) sent, ${failed.length} failed${cap}${cleanup}`);
+  }
+
+  // Runs a delete statement batch by batch until a batch deletes less than a full batch, or the
+  // batch limit is reached. An error is logged and ends this kind for this run; the next run tries
+  // again. Returns how many rows were deleted.
+  private async deleteInBatches(what: string, statement: string): Promise<number> {
+    let deleted = 0;
+    try {
+      for (let batch = 0; batch < CLEANUP_MAX_BATCHES; batch += 1) {
+        // For a DELETE, the postgres driver answers [rows, number of rows].
+        const [, count]: [unknown, number] = await this.dataSource.query(statement);
+        deleted += count;
+        if (count < CLEANUP_BATCH_SIZE) break;
+      }
+    } catch (error) {
+      this.logger.error(`Could not delete ${what}: ${error instanceof Error ? error.message : error}`);
+    }
+    return deleted;
   }
 
   // Locks up to 10 due Watches that nobody else holds, oldest first, and sends their jobs one by one.

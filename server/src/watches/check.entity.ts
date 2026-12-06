@@ -1,4 +1,4 @@
-import { Check as CheckConstraint, Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique } from 'typeorm';
+import { Check as CheckConstraint, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique } from 'typeorm';
 import { FAILURE_REASONS, type FailureReason } from './failure-reason.js';
 import { Watch } from './watch.entity.js';
 
@@ -33,6 +33,8 @@ export class Check {
   @Column({ name: 'failure_reason', type: 'text', nullable: true })
   failureReason!: FailureReason | null;
 
+  // The scheduler deletes Checks saved more than 7 days ago.
+  @Index('IDX_checks_created_at')
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 }
