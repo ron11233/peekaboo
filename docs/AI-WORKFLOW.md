@@ -294,6 +294,16 @@ Newest last.
 - **Known risk:** `qa`'s PASS no longer says the tests pass. Unreviewed code is public as soon as it is pushed. The reviewer may review code that a CI failure then changes. It relies on free CI, so making the repository private again means revisiting it. A time limit may leave cases untried, and fewer startup cases give less coverage.
 - **Result:** Not yet observed.
 
+### 29. `developer` moves from Sonnet to Opus
+
+- **Date:** 2026-12-06
+- **File:** `.claude/agents/developer.md`
+- **Problem:** #21 needed 3 rounds and 2 extra fixes before it passed. Most of the rework came from the developer's code: it first looked up names in a way that let slow DNS stall the API, then fixed that in the API only, then added a lookup method that made tests depend on the machine's DNS. Each round cost about an hour of CI and `qa`. The plan also never considered slow DNS, so not all of it was the developer's. `qa` (Sonnet) and the reviewer (Opus) found the real defects.
+- **Change:** `developer` goes from `model: sonnet` to `model: opus`. Effort stays `medium`. `qa`, `reviewer` and `change-review` are unchanged.
+- **Design choice:** Only the model changes, so any difference in later tickets can be traced to it alone. I did not set high effort for risky tickets.
+- **Known risk:** It costs more per ticket, and it is judged from one ticket. The plan, not the model, caused part of the rework. The alias `opus` moves to newer models over time. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would still override the effort setting.
+- **Result:** Not yet observed.
+
 ## Design trade-offs
 
 Product decisions I worked through with the agent, apart from the changes to the agents above.
