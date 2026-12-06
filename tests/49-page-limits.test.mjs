@@ -278,7 +278,10 @@ test('[R10] both constraints accept page_too_large, and rolling back turns it in
   assert.deepEqual(await reasons(), [TOO_LARGE, TOO_LARGE]);
 
   const typeorm = (args) => composeOk(['run', '--rm', '--no-deps', 'migrate', ...args], { files: stackFiles() });
-  await typeorm(['npx', 'typeorm', 'migration:revert', '-d', 'dist/database/data-source.js']);
+  // Back to the schema before page_too_large, past any migration of a later ticket.
+  for (let n = 0; n < 10 && (await reasons()).includes(TOO_LARGE); n += 1) {
+    await typeorm(['npx', 'typeorm', 'migration:revert', '-d', 'dist/database/data-source.js']);
+  }
   assert.deepEqual(await reasons(), ['unreachable', 'unreachable']);
   for (const result of [await setWatch(TOO_LARGE), await setCheck(TOO_LARGE)]) {
     assert.notEqual(result.code, 0, 'page_too_large was accepted after the rollback');
