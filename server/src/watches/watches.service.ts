@@ -60,7 +60,7 @@ export class WatchesService {
       if (counting >= MAX_COUNTING_WATCHES) {
         throw refusal('watch_limit_reached', `You can have at most ${MAX_COUNTING_WATCHES} Pending or Active Watches. Delete one first.`);
       }
-      const { id } = await manager.save(manager.create(Watch, { ...input, userId }));
+      const { id } = await manager.save(manager.create(Watch, { ...input, userId, website: new URL(input.pageAddress).hostname }));
       await manager.insert(WatchCreation, { userId, watchId: id });
       return id;
     });
