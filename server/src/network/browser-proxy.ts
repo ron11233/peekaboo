@@ -24,11 +24,20 @@ export class BrowserProxy {
   readonly refused = new Set<string>();
   // An error of the proxy itself, not of the page, since the last `reset`.
   fault?: Error;
+  // Whether more than `maxBytes` came back from sites since the last `reset`. Every connection was then
+  // cut off, and `onTooLarge` called.
+  tooLarge = false;
+  onTooLarge?: () => void;
+
+  private received = 0;
 
   private readonly server = createServer({ maxHeaderSize: MAX_HEADER_BYTES });
   private readonly sockets = new Set<Socket>();
 
-  private constructor(private readonly guard: AddressGuard) {
+  private constructor(
+    private readonly guard: AddressGuard,
+    private readonly maxBytes: number,
+  ) {
     this.server.on('connection', (socket) => {
       this.sockets.add(socket);
       socket.on('close', () => this.sockets.delete(socket));
@@ -37,9 +46,10 @@ export class BrowserProxy {
     this.server.on('connect', (request, socket, head) => this.tunnel(request, socket as Socket, head));
   }
 
-  // Listens on this machine only, on a free port.
-  static async start(guard: AddressGuard): Promise<BrowserProxy> {
-    const proxy = new BrowserProxy(guard);
+  // Listens on this machine only, on a free port. `maxBytes` limits what one read gets back from sites,
+  // as sent over the network.
+  static async start(guard: AddressGuard, maxBytes: number): Promise<BrowserProxy> {
+    const proxy = new BrowserProxy(guard, maxBytes);
     await new Promise<void>((resolve, reject) => {
       proxy.server.once('error', reject);
       proxy.server.listen(0, '127.0.0.1', resolve);
@@ -54,12 +64,22 @@ export class BrowserProxy {
   reset(): void {
     this.refused.clear();
     this.fault = undefined;
+    this.received = 0;
+    this.tooLarge = false;
   }
 
   close(): void {
     this.server.close();
     // Tunnels too, which the server no longer counts as its connections.
     for (const socket of this.sockets) socket.destroy();
+  }
+
+  private count(chunk: Buffer): void {
+    this.received += chunk.length;
+    if (this.tooLarge || this.received <= this.maxBytes) return;
+    this.tooLarge = true;
+    for (const socket of this.sockets) socket.destroy();
+    this.onTooLarge?.();
   }
 
   // The status for a target that could not be connected to.
@@ -95,6 +115,7 @@ export class BrowserProxy {
         try {
           response.sendDate = false;
           response.writeHead(answer.statusCode!, answer.statusMessage, endToEnd(answer.rawHeaders));
+          answer.on('data', (chunk: Buffer) => this.count(chunk));
           // A download that breaks off also breaks off the browser's.
           pipeline(answer, response, () => {});
         } catch {
@@ -129,6 +150,7 @@ export class BrowserProxy {
         open = true;
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         upstream.write(head);
+        upstream.on('data', (chunk: Buffer) => this.count(chunk));
         client.pipe(upstream);
         upstream.pipe(client);
       });

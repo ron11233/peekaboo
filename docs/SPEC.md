@@ -173,8 +173,9 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 | Element not found | Page loads but the selector matches none or several elements, or the text is empty |
 | Value too long (`value_too_long`) | The element's text is over 2,000 characters |
 | Address not allowed (`address_not_allowed`) | The page, or where it redirects to, is at an address that is not allowed |
+| Page too large (`page_too_large`) | The page is over 5 MB |
 
-- Limits: 30 seconds, 5 MB page, no images, video or fonts, a fresh browser context per Check, browser restart every 100 pages.
+- Limits: 30 seconds, 5 MB page, no images, video or fonts, a fresh browser context per Check, browser restart every 100 pages. A timeout is `unreachable`. The 5 MB (5 × 1024 × 1024 bytes) is a fixed constant: plain reading counts the unpacked page as it arrives and refuses a larger declared `Content-Length` at once; the browser counts all that sites send back for one read, as sent over the network. Past it the read ends at once with `page_too_large`, even if the element was there. The browser drops images, video and fonts without requesting them.
 - Each browser worker counts its own reads, failed ones too, and closes its browser between reads after `BROWSER_RESTART_AFTER_PAGES` of them (default 100, at least 1); the next read starts a new one.
 - Internal, loopback and link-local addresses are refused, including after redirects and for browser sub-requests. The connection uses the address that was checked (proposed). Network rules form a second layer.
 - Only public internet addresses are allowed, on any port. IPv4 refuses the private, shared, loopback, link-local, protocol, documentation, benchmarking, multicast and reserved ranges. IPv6 allows only `2000::/3`, minus `2001::/23`, `2001:db8::/32`, `2002::/16` and `3fff::/20`, which also refuses IPv4 addresses written in IPv6 form.

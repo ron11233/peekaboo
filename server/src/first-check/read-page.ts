@@ -1,4 +1,4 @@
-import { Agent, buildConnector, fetch } from 'undici';
+import { Agent, buildConnector, fetch, type Response } from 'undici';
 import { AddressNotAllowedError } from '../network/address-guard.js';
 import { addressGuard } from '../network/guard.js';
 import type { FailureReason } from '../watches/failure-reason.js';
@@ -15,6 +15,9 @@ export const USER_AGENT =
 export const ACCEPT_LANGUAGE = 'en';
 // For one reading of a page, by either method.
 export const TIMEOUT_MS = 30_000;
+// For one reading of a page: the plain method counts the unpacked page, the browser all it downloads.
+export const MAX_PAGE_BYTES = 5 * 1024 * 1024;
+export const PAGE_TOO_LARGE: TextResult = { ok: false, reason: 'page_too_large', problem: 'the page is larger than 5 MiB' };
 
 // Every connection, of each redirect step too, goes only to a checked address.
 const connect = buildConnector({ lookup: addressGuard.lookup });
@@ -29,7 +32,7 @@ const dispatcher = new Agent({
   },
 });
 
-function decode(bytes: ArrayBuffer, contentType: string | null): string {
+function decode(bytes: Uint8Array, contentType: string | null): string {
   const charset = /charset\s*=\s*"?([^\s;"]+)/i.exec(contentType ?? '')?.[1] ?? 'utf-8';
   try {
     return new TextDecoder(charset).decode(bytes);
@@ -46,6 +49,22 @@ export function reasonOfAnswer(status: number, cfMitigated: string | null | unde
   return status >= 200 && status < 300 ? undefined : 'unreachable';
 }
 
+// The unpacked body, or undefined once it is past the limit, when the download stops at once.
+async function bodyWithin(response: Response): Promise<Uint8Array | undefined> {
+  if (Number(response.headers.get('content-length')) > MAX_PAGE_BYTES) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.length;
+    if (size > MAX_PAGE_BYTES) return undefined; // Leaving the loop cancels the download.
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 // A plain request, following redirects. Any answer other than 2xx is a problem with the page.
 export const readPagePlain: ReadPage = async (address, selector) => {
   let page: string;
@@ -60,7 +79,9 @@ export const readPagePlain: ReadPage = async (address, selector) => {
     if (reason) {
       return { ok: false, reason, problem: `the page answered ${response.status}` };
     }
-    page = decode(await response.arrayBuffer(), response.headers.get('content-type'));
+    const body = await bodyWithin(response);
+    if (!body) return PAGE_TOO_LARGE;
+    page = decode(body, response.headers.get('content-type'));
   } catch (error) {
     // `fetch` fails with the refusal of a connection as its cause.
     const { cause } = error as Error;
