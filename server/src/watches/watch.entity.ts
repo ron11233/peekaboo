@@ -40,6 +40,12 @@ export class Watch {
   @Column({ name: 'page_address', type: 'text' })
   pageAddress!: string;
 
+  // The host name of the page address, lowercase and without the port: requests to one website are
+  // paced together. Set at creation. Null only in rows written by hand, which the scheduler then
+  // groups by page address.
+  @Column({ type: 'text', nullable: true })
+  website!: string | null;
+
   @Column({ type: 'text' })
   selector!: string;
 
