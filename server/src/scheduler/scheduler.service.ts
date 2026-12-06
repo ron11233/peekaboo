@@ -15,12 +15,16 @@ const CLEANUP_MAX_BATCHES = 20;
 // Pending Watches created more than 24 hours ago, and Checks saved more than 7 days ago, oldest first.
 // Rows locked by someone else, such as a Confirm in progress, are skipped. Deleting a Watch also
 // deletes its Checks, Changes and Alerts.
-const EXPIRED_PENDING_WATCHES = `DELETE FROM watches WHERE id IN (
-  SELECT id FROM watches WHERE status = 'pending' AND created_at < now() - interval '24 hours'
-  ORDER BY created_at LIMIT ${CLEANUP_BATCH_SIZE} FOR UPDATE SKIP LOCKED)`;
-const OLD_CHECKS = `DELETE FROM checks WHERE id IN (
-  SELECT id FROM checks WHERE created_at < now() - interval '7 days'
-  ORDER BY created_at LIMIT ${CLEANUP_BATCH_SIZE} FOR UPDATE SKIP LOCKED)`;
+// The batch is picked once, in a materialized CTE. As a plain `IN (subquery)`, a nested-loop plan runs
+// the subquery again for each row, and SKIP LOCKED then also skips the rows this delete has just
+// removed and takes the next ones, so that one statement can delete every old row.
+const batchDelete = (table: string, condition: string) =>
+  `WITH batch AS MATERIALIZED (
+     SELECT id FROM ${table} WHERE ${condition}
+     ORDER BY created_at LIMIT ${CLEANUP_BATCH_SIZE} FOR UPDATE SKIP LOCKED)
+   DELETE FROM ${table} WHERE id IN (SELECT id FROM batch)`;
+const EXPIRED_PENDING_WATCHES = batchDelete('watches', `status = 'pending' AND created_at < now() - interval '24 hours'`);
+const OLD_CHECKS = batchDelete('checks', `created_at < now() - interval '7 days'`);
 
 interface DueWatch {
   id: string;

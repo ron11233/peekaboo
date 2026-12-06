@@ -323,6 +323,48 @@ test('[R9] when deleting Pending Watches fails, the error is logged, old Checks 
   assert.ok(!(await exists('checks', check)), 'the old Check was not deleted');
 });
 
+// Added after the freeze (CI round 2). When the database plans a delete as a nested loop that runs
+// the batch query again for each row, a query that skips locked rows also skips the rows that the
+// delete itself has just removed, and takes the next ones: one statement then deleted every old row.
+// The planner settings below force that plan for the scheduler's connections.
+test('[R4] each transaction deletes at most 1,000 rows of each kind even when the database plans the delete as a nested loop', async () => {
+  await fresh();
+  const session = await signIn();
+  const watch = await insertWatch(session.userId, 'active', '30 days');
+  await insertChecks(watch, '8 days', { n: 2500 });
+  await sql(`insert into watches (user_id, page_address, website, selector, alternative_selectors, status, created_at)
+    select ${literal(session.userId)}, 'http://fake-shop:8080/cleanup', 'fake-shop', '#t', '{}', 'pending',
+      now() - interval '2 days' from generate_series(1, 1500)`);
+  const planner = ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_sort', 'enable_material'];
+  await sql(`create table cleanup_test_log (tbl text, tx bigint, n int);
+    create function cleanup_test_log() returns trigger language plpgsql as $$
+    begin insert into cleanup_test_log select TG_TABLE_NAME, txid_current(), count(*) from removed; return null; end $$;
+    create trigger cleanup_test_log after delete on checks referencing old table as removed
+    for each statement execute function cleanup_test_log();
+    create trigger cleanup_test_log after delete on watches referencing old table as removed
+    for each statement execute function cleanup_test_log()`);
+  let run;
+  let perTransaction;
+  try {
+    for (const setting of planner) await sql(`do $$ begin execute format('alter database %I set ${setting} = off', current_database()); end $$`);
+    run = await runScheduler();
+    perTransaction = (await sql(`select tbl || '|' || sum(n) from cleanup_test_log group by tbl, tx having sum(n) > 0`))
+      .map((row) => row.split('|')).map(([table, n]) => ({ table, n: Number(n) }));
+  } finally {
+    for (const setting of planner) await sql(`do $$ begin execute format('alter database %I reset ${setting}', current_database()); end $$`);
+    await sql(`drop trigger cleanup_test_log on checks; drop trigger cleanup_test_log on watches;
+      drop function cleanup_test_log(); drop table cleanup_test_log`);
+  }
+  assert.equal(run.code, 0, tail(run.output));
+  for (const table of ['checks', 'watches']) {
+    const sizes = perTransaction.filter((entry) => entry.table === table).map((entry) => entry.n);
+    assert.ok(sizes.length > 0, `nothing was deleted from ${table}`);
+    assert.ok(sizes.every((n) => n <= 1000), `a transaction deleted more than 1,000 rows of ${table}: ${sizes}`);
+  }
+  assert.deepEqual(deletedCounts(run.output), { pending: 1500, checks: 2500 }, tail(run.output));
+  assert.equal(await checkCount(watch), 0, 'old Checks are left');
+});
+
 // The migration ----------------------------------------------------------------------------------
 
 // Reverts migrations: kept last.
