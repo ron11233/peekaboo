@@ -342,7 +342,46 @@ The schema changes only through migrations. To make one:
 
 ## Extension
 
-The browser extension lives in `extension/`, as plain ES modules with no build step. So far it holds only the selector builder, `extension/selector.js`: `buildSelectors(element)` returns `{ selector, alternatives }` for a clicked element, or `null` for an element inside a shadow root or not attached to the page.
+The browser extension lives in `extension/`, as plain ES modules with no build step (Manifest V3). It holds sign-in with Google and the selector builder.
+
+### Load it
+
+1. Start the service (see [Run it](#run-it)).
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension/` folder.
+3. Click the Peekaboo icon in the toolbar (pin it from the puzzle-piece menu) to open the popup.
+
+The extension ID is fixed by the public `key` in `extension/manifest.json`: it is always `heoficobhchldenckpnmmnkgdfijmdgl`. After editing a file, click the reload arrow on the extension's card.
+
+### Sign-in
+
+The popup offers **Sign in with Google**. The background service worker opens Google's window (`chrome.identity.launchWebAuthFlow`) and asks for an ID token (OpenID Connect, `response_type=id_token`) with a random nonce. It refuses a token whose nonce is not the one it sent, sends the token to `POST /auth/google`, and keeps the tokens and the email from the ID token in `chrome.storage.local`, so the sign-in survives a browser restart. The popup then shows "Signed in as <email>".
+
+- `extension/auth.js` exports `apiFetch(path, init)`, a `fetch()` for the API as the signed-in User. Before a call it renews an access token that ends within 30 s (`POST /auth/refresh`); on a 401 it refreshes once and retries once. The popup does the same check when it opens.
+- A refused refresh token wipes the stored sign-in, and the popup says "Your sign-in has ended, please sign in again". If the API can't be reached or answers 5xx, it says "Can't reach Peekaboo, try again" and the sign-in is kept. Closing Google's window leaves you signed out, with no message.
+- There is no sign-out: to switch Google accounts, remove the extension and load it again.
+- Tokens are never logged.
+
+`extension/config.js` holds the API address (`http://127.0.0.1:3000`) and the Google client ID. The API address is also in `host_permissions` in `extension/manifest.json`: change both together.
+
+Real sign-in needs your own Google OAuth client, once:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an OAuth client ID of type **Web application**.
+2. Add the authorised redirect URI `https://heoficobhchldenckpnmmnkgdfijmdgl.chromiumapp.org/` (with the final `/`).
+3. Put the client ID in `GOOGLE_CLIENT_ID` in `extension/config.js`, and the same value in the API's `GOOGLE_CLIENT_ID` (in a `.env` file next to `compose.yaml`), since the API checks that the token was issued for it. Then reload the extension and restart the service.
+
+Google's documentation describes this implicit flow, but recommends other flows for new web apps, so check it by hand with your client ID.
+
+Its tests (`tests/53-extension-sign-in.test.mjs`) load the real extension in Playwright's Chromium against the whole service in [test mode](#test-mode). They replace Google's window inside the extension with an unsigned JWT-shaped ID token (`header.payload.`, `"alg": "none"`), which the fake Google of test mode accepts besides the plain JSON one:
+
+```sh
+npm ci
+npx playwright install chromium
+node --test tests/53-extension-sign-in.test.mjs
+```
+
+### Selector builder
+
+`extension/selector.js`: `buildSelectors(element)` returns `{ selector, alternatives }` for a clicked element, or `null` for an element inside a shadow root or not attached to the page.
 
 - It uses only CSS that both Chromium and cheerio handle: `#id`, `[attr="…"]`, tag, `.class`, `>` and `:nth-of-type()`. Every selector it returns matches exactly the clicked element.
 - Candidates, best first: the ID; data attributes (`data-testid`, `data-test`, `data-qa`, `data-cy`, then any other; values longer than 100 characters are skipped); the tag with its classes (`span.price`); one of those under the nearest ancestor whose stable ID or data attribute matches only that ancestor (`#product-2 > span.price`); the position path (`body > main > div:nth-of-type(2) > span`), which always matches. Candidates that match no element or several are dropped. Up to 4 others are returned as alternatives.
