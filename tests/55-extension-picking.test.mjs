@@ -371,7 +371,7 @@ test('[R1] "Pick an element" is shown above the Watch list only when signed in',
 });
 
 test('[R2][R3][R4][R5][R11] hovering outlines the element, clicking picks it without the page noticing, and the pick is stored for the tab', async () => {
-  const shop = await newShop(shared, `${base}/shop?colour=blue#reviews`);
+  const shop = await newShop(shared, `${base}/shop?colour=blue#details`);
   const tabId = await tabIdOf(shared, shop);
   assert.ok(tabId, 'the shop tab was not found');
   assert.equal(await storedPick(shared, tabId), null);
