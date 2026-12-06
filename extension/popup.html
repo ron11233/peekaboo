@@ -4,9 +4,17 @@
     <meta charset="utf-8" />
     <title>Peekaboo</title>
     <style>
-      body { font: 14px system-ui, sans-serif; min-width: 240px; margin: 12px; }
+      body { font: 14px system-ui, sans-serif; width: 340px; margin: 12px; }
       h1 { font-size: 16px; margin: 0 0 8px; }
       #message { color: #b00020; }
+      #watches { list-style: none; margin: 0; padding: 0; }
+      #watches li { border-top: 1px solid #ddd; padding: 8px 0; }
+      .head { display: flex; gap: 8px; align-items: baseline; }
+      .page { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .status { color: #555; white-space: nowrap; }
+      .actions { display: flex; gap: 4px; align-items: baseline; white-space: nowrap; }
+      .line { margin: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .reason { margin: 2px 0; color: #b00020; }
     </style>
   </head>
   <body>
@@ -14,6 +22,7 @@
     <p id="signed-in" hidden></p>
     <p id="message" role="status" hidden></p>
     <button id="sign-in" type="button" hidden>Sign in with Google</button>
+    <ul id="watches" aria-label="Watches" hidden></ul>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

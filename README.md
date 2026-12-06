@@ -342,7 +342,7 @@ The schema changes only through migrations. To make one:
 
 ## Extension
 
-The browser extension lives in `extension/`, as plain ES modules with no build step (Manifest V3). It holds sign-in with Google and the selector builder.
+The browser extension lives in `extension/`, as plain ES modules with no build step (Manifest V3). It holds sign-in with Google, the list of your Watches and the selector builder.
 
 ### Load it
 
@@ -377,6 +377,14 @@ Its tests (`tests/53-extension-sign-in.test.mjs`) load the real extension in Pla
 npm ci
 npx playwright install chromium
 node --test tests/53-extension-sign-in.test.mjs
+```
+
+### Your Watches
+
+Once signed in, the popup lists your Watches, newest first, each time it opens: the page's host (a link that opens the page in a new tab), the status ("Watching", "Waiting for confirmation" or "Stopped"), the value and the last Change. A Broken Watch gives its reason and says to create a new Watch; the reason sentences in `extension/popup.js` are copied from the Broken email (`server/src/alerts/broken-email.ts`), so change both together. **Delete**, then **Yes**, deletes a Watch. The popup asks the background service worker with `{ type: 'listWatches' }` and `{ type: 'deleteWatch', id }`, which calls `GET /watches` and `DELETE /watches/<id>` through `apiFetch`. Its tests:
+
+```sh
+node --test tests/54-extension-watches.test.mjs
 ```
 
 ### Selector builder
