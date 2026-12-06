@@ -21,6 +21,8 @@ export type ReadingMethod = 'plain' | 'browser';
 @Entity('watches')
 // The scheduler looks for due Active Watches.
 @Index('IDX_watches_active_due', ['nextDueAt'], { where: `"status" = 'active'` })
+// The scheduler deletes Pending Watches created more than 24 hours ago.
+@Index('IDX_watches_pending_created', ['createdAt'], { where: `"status" = 'pending'` })
 @Check(`"status" IN ('pending', 'active', 'broken')`)
 @Check(`"failure_reason" IN (${FAILURE_REASONS.map((reason) => `'${reason}'`).join(', ')})`)
 @Check(`"reading_method" IN ('plain', 'browser')`)
