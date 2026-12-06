@@ -33,7 +33,7 @@ function ownSelectors(element) {
   [...element.attributes]
     .filter((a) => a.name.startsWith('data-') && a.value.length <= MAX_DATA_VALUE_LENGTH)
     .sort((a, b) => dataRank(a.name) - dataRank(b.name))
-    .forEach((a) => own.push({ kind: 'data', css: `[${a.name}="${CSS.escape(a.value)}"]`, stable: true }));
+    .forEach((a) => own.push({ kind: 'data', css: `[${CSS.escape(a.name)}="${CSS.escape(a.value)}"]`, stable: true }));
 
   const tag = element.localName;
   const classes = [...element.classList];
@@ -70,11 +70,13 @@ export function buildSelectors(element) {
 
   const own = ownSelectors(element);
 
-  // Own selectors that do not match the element alone, under the nearest stable ancestor
-  // (one with a stable ID or data attribute), for example `#product-2 > span.price`.
+  // Own selectors that do not match the element alone, under the nearest ancestor whose stable
+  // ID or data attribute matches only that ancestor, for example `#product-2 > span.price`.
   const anchored = [];
   for (let a = element.parentElement; a; a = a.parentElement) {
-    const anchor = ownSelectors(a).find((s) => s.stable && s.kind !== 'class');
+    const anchor = ownSelectors(a).find(
+      (s) => s.stable && s.kind !== 'class' && doc.querySelectorAll(s.css).length === 1,
+    );
     if (!anchor) continue;
     const prefix = [anchor.css, ...pathFrom(a, element.parentElement)].join(' > ');
     const bases = own.filter((s) => s.kind !== 'id');

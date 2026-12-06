@@ -252,9 +252,9 @@ test('[R1][R6] a data attribute name with . or : is escaped and still matches', 
   const second = await build(html, "document.querySelectorAll('div')[1]");
   assert.equal(second.selector, '[data-v\\:on="y"]');
   // On an ancestor too.
-  const nested = page('<main><section data-x.y="z"><p>A</p><p>B</p></section><p>C</p></main>');
-  const inner = await build(nested, "document.querySelectorAll('p')[1]");
-  assert.equal(inner.selector, '[data-x\\.y="z"] > p:nth-of-type(2)');
+  const nested = page('<main><section data-x.y="z"><span>A</span></section><span>B</span></main>');
+  const inner = await build(nested, "document.querySelector('span')");
+  assert.equal(inner.selector, '[data-x\\.y="z"] > span');
 });
 
 test('[R1][R5] the anchor is the nearest stable ancestor that matches one element alone', async () => {
