@@ -1,0 +1,50 @@
+# Added by the tests of address blocking (ticket #21), after compose.fake-shop.yaml and
+# compose.step-shop.yaml. `internal` must never be reached: it has a private address and a
+# link-local one. `public-site` has an address that counts as public, on a network without a way out.
+x-internal-net-server: &server
+  image: node:24-alpine
+  init: true
+  command: ['node', '/app/server.mjs']
+  volumes:
+    - ./tests/internal-net:/app:ro
+
+x-reader-networks: &reader-networks
+  default: {}
+  public: {}
+  linklocal: {}
+
+services:
+  worker:
+    networks: *reader-networks
+  check-worker:
+    networks: *reader-networks
+  browser-check-worker:
+    networks: *reader-networks
+  internal:
+    <<: *server
+    ports:
+      - '127.0.0.1:8083:8080'
+    networks:
+      default: {}
+      linklocal:
+        ipv4_address: 169.254.77.10
+  public-site:
+    <<: *server
+    ports:
+      - '127.0.0.1:8084:8080'
+    networks:
+      default: {}
+      public:
+        ipv4_address: 11.22.33.10
+
+networks:
+  public:
+    internal: true
+    ipam:
+      config:
+        - subnet: 11.22.33.0/24
+  linklocal:
+    internal: true
+    ipam:
+      config:
+        - subnet: 169.254.77.0/24

@@ -1,3 +1,6 @@
+import { Agent, buildConnector, fetch } from 'undici';
+import { AddressNotAllowedError } from '../network/address-guard.js';
+import { addressGuard } from '../network/guard.js';
 import type { FailureReason } from '../watches/failure-reason.js';
 import { isPageProblem } from './fetch-errors.js';
 import { textOfElement, type TextResult } from './page-text.js';
@@ -12,6 +15,19 @@ export const USER_AGENT =
 export const ACCEPT_LANGUAGE = 'en';
 // For one reading of a page, by either method.
 export const TIMEOUT_MS = 30_000;
+
+// Every connection, of each redirect step too, goes only to a checked address.
+const connect = buildConnector({ lookup: addressGuard.lookup });
+const dispatcher = new Agent({
+  connect: (options, callback) => {
+    try {
+      addressGuard.checkWritten(options.hostname);
+    } catch (error) {
+      return callback(error as Error, null);
+    }
+    connect(options, callback);
+  },
+});
 
 function decode(bytes: ArrayBuffer, contentType: string | null): string {
   const charset = /charset\s*=\s*"?([^\s;"]+)/i.exec(contentType ?? '')?.[1] ?? 'utf-8';
@@ -37,6 +53,7 @@ export const readPagePlain: ReadPage = async (address, selector) => {
     const response = await fetch(address, {
       headers: { 'User-Agent': USER_AGENT, Accept: 'text/html', 'Accept-Language': ACCEPT_LANGUAGE },
       redirect: 'follow',
+      dispatcher,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const reason = reasonOfAnswer(response.status, response.headers.get('cf-mitigated'));
@@ -45,6 +62,9 @@ export const readPagePlain: ReadPage = async (address, selector) => {
     }
     page = decode(await response.arrayBuffer(), response.headers.get('content-type'));
   } catch (error) {
+    // `fetch` fails with the refusal of a connection as its cause.
+    const { cause } = error as Error;
+    if (cause instanceof AddressNotAllowedError) return { ok: false, reason: 'address_not_allowed', problem: cause.message };
     if (!isPageProblem(error)) throw error;
     // Whatever the cause (DNS, refused connection, TLS, redirect loop, time limit), the page cannot be reached.
     return { ok: false, reason: 'unreachable', problem: `the page could not be read: ${(error as Error).message}` };

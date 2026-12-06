@@ -8,6 +8,7 @@ const REASONS: Record<FailureReason, string> = {
   unreachable: 'the page could not be reached',
   element_not_found: 'the element you picked was not found; the item may be sold out, or the page redesigned',
   value_too_long: 'the text of the element is now too long to watch',
+  address_not_allowed: 'the page, or where it redirects to, is at an address that is not allowed',
 };
 
 export interface BrokenDetails {

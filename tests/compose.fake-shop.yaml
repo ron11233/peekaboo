@@ -5,14 +5,22 @@
 services:
   api:
     command: ['node', 'dist/main.js']
+    environment:
+      ALLOWED_INTERNAL_HOSTS: fake-shop,step-shop
   worker:
     command: ['node', 'dist/worker.js']
+    environment:
+      ALLOWED_INTERNAL_HOSTS: fake-shop,step-shop
   scheduler:
     command: ['node', 'dist/scheduler.js']
   check-worker:
     command: ['node', 'dist/check-worker.js']
+    environment:
+      ALLOWED_INTERNAL_HOSTS: fake-shop,step-shop
   browser-check-worker:
     command: ['node', 'dist/browser-check-worker.js']
+    environment:
+      ALLOWED_INTERNAL_HOSTS: fake-shop,step-shop
   alert-sender:
     command: ['node', 'dist/alert-sender.js']
   fake-shop:

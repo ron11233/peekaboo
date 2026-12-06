@@ -1,0 +1,24 @@
+# Added by the test of slow name lookups (ticket #21), after compose.fake-shop.yaml. The API asks
+# slow-dns for every name that Docker does not know itself.
+services:
+  slow-dns:
+    image: node:24-alpine
+    init: true
+    command: ['node', '/app/server.mjs']
+    volumes:
+      - ./tests/slow-dns:/app:ro
+    networks:
+      resolver:
+        ipv4_address: 11.22.34.53
+  api:
+    dns: [11.22.34.53]
+    networks:
+      default: {}
+      resolver: {}
+
+networks:
+  resolver:
+    internal: true
+    ipam:
+      config:
+        - subnet: 11.22.34.0/24

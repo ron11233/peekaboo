@@ -1,0 +1,5 @@
+# Added after tests/compose.fake-shop.yaml by the shutdown test of tests/42: the worker
+# as compose.yaml starts it. Keep the command the same as there.
+services:
+  worker:
+    command: ['npm', 'run', 'start:worker:dev']
