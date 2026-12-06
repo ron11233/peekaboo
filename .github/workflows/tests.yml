@@ -37,6 +37,8 @@ jobs:
           version: v5.8.1
       - run: docker compose version
       - run: npm ci
+      # The selector builder tests run in a local headless Chromium, outside Docker.
+      - run: npx playwright install chromium
       - run: npm ci
         working-directory: server
       - run: npm run typecheck
