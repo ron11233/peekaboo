@@ -4,9 +4,13 @@
 //   PUT /_control/pages/<path>     sets the answers of /<path>: { answers: [...] }. The nth request
 //                                  gets the nth answer, later ones the last. An answer can hold
 //                                  status (200), headers ({}), body (''), delayMs (0), drop (false:
-//                                  close the connection) and hang (false: never answer).
+//                                  close the connection) and hang (false: never answer). Ticket #22
+//                                  added padBytes (0: pad the body with spaces to that many bytes)
+//                                  and gzip (false: send the body gzip-compressed, with
+//                                  Content-Encoding: gzip).
 //   GET /_control/requests/<path>  lists the requests that asked for /<path>, as { headers, at }.
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 
 const PAGES = '/_control/pages/';
 const REQUESTS = '/_control/requests/';
@@ -36,12 +40,17 @@ createServer(async (request, response) => {
     return;
   }
   requests.set(pathname, [...seen, { headers: request.headers, at: Date.now() }]);
-  const { status = 200, headers = {}, body = '', delayMs = 0, drop = false, hang = false } =
+  const { status = 200, headers = {}, body = '', delayMs = 0, drop = false, hang = false, padBytes = 0, gzip = false } =
     answers[Math.min(seen.length, answers.length - 1)];
   if (drop) return request.socket.destroy();
   if (hang) return;
   setTimeout(() => {
-    response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers });
-    response.end(body);
+    const text = Buffer.from(body, 'utf8');
+    const padded = Buffer.concat([text, Buffer.alloc(Math.max(padBytes - text.length, 0), ' ')]);
+    const encoding = gzip ? { 'content-encoding': 'gzip' } : {};
+    response.writeHead(status, {
+      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...encoding, ...headers,
+    });
+    response.end(gzip ? gzipSync(padded) : padded);
   }, delayMs);
 }).listen(8080, '0.0.0.0');
