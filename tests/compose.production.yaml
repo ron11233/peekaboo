@@ -1,0 +1,9 @@
+# Ticket #32: builds the API and the migrations from the production stage of server/Dockerfile, the
+# image that runs on ECS, instead of the development one.
+services:
+  migrate:
+    build:
+      target: production
+  api:
+    build:
+      target: production
