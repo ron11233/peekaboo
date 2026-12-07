@@ -1,3 +1,8 @@
 .env
 node_modules/
 dist/
+# Terraform: provider downloads, state and the per-operator backend settings (README, "Cloud environment").
+.terraform/
+*.tfstate
+*.tfstate.*
+infra/backend.hcl

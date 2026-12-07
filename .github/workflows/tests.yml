@@ -1,9 +1,10 @@
 name: Tests
 
-# Not on every push, to save CI minutes. A pull request that changes only text is skipped.
+# Not on every push, to save CI minutes. A pull request that changes only text, or only infra/
+# (checked by terraform.yml), is skipped.
 on:
   pull_request:
-    paths-ignore: ['**.md', 'docs/**', '.claude/**']
+    paths-ignore: ['**.md', 'docs/**', '.claude/**', 'infra/**', '.github/workflows/terraform.yml']
   # Start a run by hand, for example on main.
   workflow_dispatch:
 

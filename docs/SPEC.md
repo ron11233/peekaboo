@@ -205,6 +205,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 
 ### Operations
 - Containers on ECS Fargate, PostgreSQL on RDS, Terraform with state in S3. The environment is temporary.
+- Terraform lives in `infra/`: `infra/bootstrap` creates the state bucket once, `infra/env` holds the network and database, and `infra/env.sh up|down` creates or removes them.
 - Workers scale on queue backlog.
 - GitHub Actions runs tests on pull requests that change more than text, and on request. Deployment is manual.
 - CloudWatch alarms, with proposed thresholds: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes.
@@ -251,7 +252,7 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - How long a sign-in lasts.
 - Whether the MVP includes account deletion.
 - Scale beyond 10,000 Watches.
-- AWS cost against the earlier budget of about $50 a month.
+- AWS cost against the earlier budget of about $50 a month. The network and database alone cost an estimated $13–15 a month while up.
 
 ### Known limitations
 - A position-only selector can read the wrong item.

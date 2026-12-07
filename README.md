@@ -534,6 +534,97 @@ npm run typecheck
 npm run build
 ```
 
+## Cloud environment
+
+The AWS base of the environment, the network and PostgreSQL on RDS, is Terraform in `infra/`:
+
+- `infra/bootstrap/` creates the S3 bucket for the Terraform state, once per AWS account. Its own state stays on your machine.
+- `infra/env/` is the network and the database. Its state is in that bucket, locked with an S3 lock file.
+- `infra/env.sh up|down` creates or removes `infra/env`.
+
+What `up` creates in `us-east-1`: a VPC (`10.0.0.0/16`) across two availability zones, with two public subnets that route to an internet gateway and two private subnets with no route out (there is no NAT gateway). PostgreSQL 18 (`db.t4g.micro`, 20 GB gp3, single-AZ, encrypted, SSL required, backups kept 1 day) runs in the private subnets and is not publicly accessible. It accepts port 5432 only from the "app" security group, which is empty until the API and workers are deployed. The database and its user are both `peekaboo`. RDS keeps the master password in Secrets Manager; Terraform never sees it. Every resource is tagged `Project=peekaboo` and `ManagedBy=terraform`.
+
+**Cost:** about $13–15 a month while up (the database, its storage and the secret). While down, only the state bucket costs anything, a few cents a month.
+
+**`down` deletes the database and all its data for good**: there is no final snapshot and no deletion protection. It never removes the state bucket.
+
+### Install the tools
+
+```sh
+brew install hashicorp/tap/terraform awscli
+terraform version   # 1.17.x
+```
+
+### Sign in
+
+Use IAM Identity Center rather than access keys. In the AWS console, turn on IAM Identity Center, create a user, and give it the `AdministratorAccess` permission set on your account (about 10 minutes). Then, once:
+
+```sh
+aws configure sso          # name the profile, for example peekaboo
+```
+
+And each time the sign-in has expired:
+
+```sh
+export AWS_PROFILE=peekaboo
+aws sso login
+```
+
+`env.sh` uses whatever profile `AWS_PROFILE` names. Before Terraform changes anything, it prints the account ID it is about to use, in your terminal only. Check it.
+
+### Create the state bucket (once)
+
+```sh
+terraform -chdir=infra/bootstrap init
+terraform -chdir=infra/bootstrap apply
+```
+
+Type `yes` when asked. This creates the bucket `peekaboo-tfstate-<random>` (versioned, encrypted, public access blocked) and writes its name to `infra/backend.hcl`, which git ignores. Keep `infra/bootstrap/terraform.tfstate` too; git ignores it as well.
+
+On a new clone, or if `infra/backend.hcl` is lost, recreate it from the bucket list instead of running the bootstrap again:
+
+```sh
+aws s3 ls | grep peekaboo-tfstate-
+printf 'bucket = "%s"\nregion = "us-east-1"\n' peekaboo-tfstate-XXXXXXXX > infra/backend.hcl
+```
+
+### Up and down
+
+```sh
+infra/env.sh up      # the database takes several minutes
+infra/env.sh down
+```
+
+Each shows the account, runs `terraform init`, then the plan, and waits for you to type `yes`. If one stops with an error, it shows Terraform's message and exits non-zero; fix the cause and run the same command again. Without `infra/backend.hcl` it refuses to run. After `up`, `terraform -chdir=infra/env output` shows the VPC, subnets, "app" security group, database endpoint, port and name, and the ARN of the password secret.
+
+### Check it by hand
+
+After `up`, the database must not answer from your machine:
+
+```sh
+nc -vz -w 5 "$(terraform -chdir=infra/env output -raw db_endpoint)" 5432   # must time out
+```
+
+After `down`, only the state bucket may be left:
+
+```sh
+aws resourcegroupstaggingapi get-resources --region us-east-1 \
+  --tag-filters Key=Project,Values=peekaboo --query 'ResourceTagMappingList[].ResourceARN'
+```
+
+The tag list can show a deleted resource for a while; check again later if the list has more than the bucket.
+
+### Checks without AWS
+
+The Terraform is checked with mock providers, so no AWS account is needed. With Terraform installed, from the repo root:
+
+```sh
+terraform fmt -check -recursive infra
+(cd infra/bootstrap && terraform init -backend=false && terraform validate && terraform test)
+(cd infra/env && terraform init -backend=false && terraform validate && terraform test)
+node --test infra/tests/*.test.mjs
+```
+
 ## Tests
 
 From the repo root, with Node 24 and the [LocalStack token](#localstack-token):
@@ -553,6 +644,8 @@ GitHub Actions runs the type check, the build and all tests on a pull request, w
 The tests run in twelve groups at the same time, each on its own machine, so a run shows twelve checks and all of them must pass. A file goes to a group by its number: the number modulo 12, with the multiples of 12 in group 12. A new test file joins a group by its number, with no list to edit. The split does not weigh slow files, so rename a file only if one group gets much slower than the others. Each group is limited to 45 minutes.
 
 The workflow reads a LocalStack CI token from the repository secret `LOCALSTACK_AUTH_TOKEN`.
+
+A pull request that changes `infra/` runs the [Terraform workflow](.github/workflows/terraform.yml), and one that changes only `infra/` skips the tests above. That workflow runs `terraform fmt`, `validate` and `test` in both `infra/` folders, and the tests of `infra/env.sh` ([Checks without AWS](#checks-without-aws)). It needs no AWS credentials.
 
 ## Data
 
