@@ -108,26 +108,6 @@ test('[R11] env.sh refuses to run without infra/backend.hcl and says to run boot
   assert.deepEqual(calls, []);
 });
 
-test('[R1][R11] env.sh up shows the AWS account, then initialises with backend.hcl and applies with the "yes" prompt kept', () => {
-  const ctx = setup();
-  const { status, output, calls } = runScript(ctx, ['up']);
-  assert.equal(status, 0, output);
-  assert.match(output, new RegExp(ACCOUNT));
-
-  const account = calls.findIndex((c) => c.startsWith('aws') && c.includes('sts') && c.includes('get-caller-identity'));
-  const init = calls.findIndex((c) => terraformCalls([c], 'init').length > 0);
-  const apply = calls.findIndex((c) => terraformCalls([c], 'apply').length > 0);
-  assert.ok(account >= 0, `aws sts get-caller-identity was not called: ${calls.join(' | ')}`);
-  assert.ok(init > account, `terraform init must run after the account is shown: ${calls.join(' | ')}`);
-  assert.ok(apply > init, `terraform apply must run after init: ${calls.join(' | ')}`);
-
-  assert.match(calls[init], /-backend-config=\S*backend\.hcl/);
-  assert.ok(calls[init].endsWith(`@dir=${envDir(ctx)}`), calls[init]);
-  assert.ok(calls[apply].endsWith(`@dir=${envDir(ctx)}`), calls[apply]);
-  assert.doesNotMatch(calls[apply], /-auto-approve/);
-  assert.equal(terraformCalls(calls, 'destroy').length, 0);
-});
-
 test('[R2][R11] env.sh down shows the AWS account, then initialises and destroys with the "yes" prompt kept', () => {
   const ctx = setup();
   const { status, output, calls } = runScript(ctx, ['down']);

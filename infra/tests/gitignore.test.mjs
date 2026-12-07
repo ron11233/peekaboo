@@ -32,3 +32,10 @@ test('[R14] git ignores Terraform state, provider downloads and infra/backend.hc
     assert.ok(!ignored(path), `${path} is ignored`);
   }
 });
+
+// Ticket #32: the operator's Google client ID stays out of git, while the Terraform test values,
+// which are not secret, are committed.
+test('[R18] git ignores infra/env.auto.tfvars, but not the test variables of infra/env', () => {
+  assert.ok(ignored('infra/env.auto.tfvars'), 'infra/env.auto.tfvars is not ignored');
+  assert.ok(!ignored('infra/env/tests/terraform.tfvars'), 'infra/env/tests/terraform.tfvars is ignored');
+});
