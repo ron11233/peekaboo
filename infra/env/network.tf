@@ -77,7 +77,8 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private.id
 }
 
-# For the API and workers of #32 and #33. Empty until then.
+# For the API, the scheduler and the Alert sender. The workers that open pages use "worker"
+# (worker-network.tf).
 resource "aws_security_group" "app" {
   name        = "peekaboo-app"
   description = "Peekaboo API and workers"
@@ -86,18 +87,19 @@ resource "aws_security_group" "app" {
   tags = { Name = "peekaboo-app" }
 }
 
-# The inline rule makes this the group's only ingress: Terraform removes any other.
+# The inline rule makes this the group's only ingress: Terraform removes any other. The description
+# predates the worker group; changing it would replace the group.
 resource "aws_security_group" "db" {
   name        = "peekaboo-db"
   description = "Peekaboo PostgreSQL, reachable only from the app security group"
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "PostgreSQL from the app"
+    description     = "PostgreSQL from the app and the workers"
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
-    security_groups = [aws_security_group.app.id]
+    security_groups = [aws_security_group.app.id, aws_security_group.worker.id]
   }
 
   tags = { Name = "peekaboo-db" }

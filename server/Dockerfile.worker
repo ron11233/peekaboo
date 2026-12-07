@@ -1,6 +1,8 @@
 # Image of the two workers with a browser, worker and browser-check-worker: it also holds Chromium,
-# which needs Debian rather than Alpine. The other services use Dockerfile.
-FROM node:24-bookworm-slim
+# which needs Debian rather than Alpine. The other services use Dockerfile. Two stages:
+# - dev: local development with live reload. compose.yaml builds this one.
+# - production: the built code only, as it runs on ECS. infra/env.sh builds it for ARM64.
+FROM node:24-bookworm-slim AS dev
 WORKDIR /app
 COPY package.json package-lock.json ./
 # Chromium's system libraries, and `ps`, which `nest start --watch` needs to stop the old process.
@@ -17,3 +19,22 @@ RUN npx playwright install --only-shell chromium
 COPY --chown=node:node . .
 RUN npm run build
 CMD ["npm", "run", "start:worker:dev"]
+
+FROM node:24-bookworm-slim AS production
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev \
+  && npx playwright install-deps chromium-headless-shell \
+  && rm -rf /var/lib/apt/lists/* \
+  && npm cache clean --force
+# The certificates of RDS, which DATABASE_SSL=verify trusts. A new build fetches the current ones.
+# With Node, since Debian slim has no wget or curl.
+RUN node -e "fetch('https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem') \
+  .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status)))) \
+  .then((pem) => require('node:fs').writeFileSync('rds-global-bundle.pem', pem))"
+COPY --from=dev /app/dist ./dist
+USER node
+RUN npx playwright install --only-shell chromium
+# ECS gives each service its own command: dist/worker.js or dist/browser-check-worker.js.
+CMD ["node", "dist/worker.js"]
