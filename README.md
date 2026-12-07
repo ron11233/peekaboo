@@ -72,7 +72,7 @@ docker compose exec localstack awslocal sqs get-queue-attributes --queue-url htt
 
 ## Worker
 
-The worker takes the first Checks. It is a container with no port, whose image (`server/Dockerfile.worker`: Debian with Node 24 and the headless Chromium of Playwright) it shares with the [`browser-check-worker`](#scheduler-and-check-workers). The other services keep the Alpine image of `server/Dockerfile`. It runs `npm run start:worker:dev` (with watch, like the API); `server/src/worker.ts` is its entry point. On SIGTERM it finishes the job it is handling and exits; Docker kills it if that takes more than 10 seconds, and the job then comes back. For the signal to reach it in Debian, whose shell does not pass it on, the script uses `exec` and `--no-shell`. See the log with `docker compose logs worker`. "Handle one job" is `FirstCheckService.handle`, apart from the polling loop.
+The worker takes the first Checks. It is a container with no port, whose image (`server/Dockerfile.worker`: Debian with Node 24 and the headless Chromium of Playwright) it shares with the [`browser-check-worker`](#scheduler-and-check-workers). The other services keep the Alpine image of `server/Dockerfile`. It runs `npm run start:worker:dev` (with watch, like the API); `server/src/worker.ts` is its entry point. The image's `production` stage, which runs on AWS, holds only the built code and runs `node dist/worker.js` or `node dist/browser-check-worker.js` with `NODE_ENV=production`; Compose builds the `dev` stage. On SIGTERM it finishes the job it is handling and exits; Docker kills it if that takes more than 10 seconds, and the job then comes back. For the signal to reach it in Debian, whose shell does not pass it on, the script uses `exec` and `--no-shell`. See the log with `docker compose logs worker`. "Handle one job" is `FirstCheckService.handle`, apart from the polling loop.
 
 The browser starts when a page first needs it and stays running; one that has died is started again, and SIGTERM closes it after the current job. Each read gets a new browser context. After `BROWSER_RESTART_AFTER_PAGES` reads, failed ones too, the browser is closed between reads and the next read starts a new one. This holds for the worker and the `browser-check-worker`, each counting its own reads. The setting is a whole number of at least 1, 100 if unset; both refuse to start on any other value, an empty one too. `compose.yaml` does not set it. To change the Chromium version, change the pinned `playwright` version and rebuild.
 
@@ -541,14 +541,26 @@ npm run build
 The cloud environment is Terraform in `infra/`:
 
 - `infra/bootstrap/` creates the S3 bucket for the Terraform state, once per AWS account. Its own state stays on your machine.
-- `infra/env/` is the network, the database and the API. Its state is in that bucket, locked with an S3 lock file.
-- `infra/env.sh up|down` creates or removes `infra/env`, and `up` also deploys the API.
+- `infra/env/` is the network, the database, the queues, the API and the other services. Its state is in that bucket, locked with an S3 lock file.
+- `infra/env.sh up|down` creates or removes `infra/env`, and `up` also deploys the API and the services.
 
-What `up` creates in `us-east-1`: a VPC (`10.0.0.0/16`) across two availability zones, with two public subnets that route to an internet gateway and two private subnets with no route out (there is no NAT gateway). PostgreSQL 18 (`db.t4g.micro`, 20 GB gp3, single-AZ, encrypted, SSL required, backups kept 1 day) runs in the private subnets and is not publicly accessible. It accepts port 5432 only from the "app" security group, which is empty until the API and workers are deployed. The database and its user are both `peekaboo`. RDS keeps the master password in Secrets Manager; Terraform never sees it. Every resource is tagged `Project=peekaboo` and `ManagedBy=terraform`.
+What `up` creates in `us-east-1`: a VPC (`10.0.0.0/16`) across two availability zones, with two public subnets that route to an internet gateway and two private subnets with no route out (there is no NAT gateway). PostgreSQL 18 (`db.t4g.micro`, 20 GB gp3, single-AZ, encrypted, SSL required, backups kept 1 day) runs in the private subnets and is not publicly accessible. It accepts port 5432 only from the "app" and "worker" security groups. The database and its user are both `peekaboo`. RDS keeps the master password in Secrets Manager; Terraform never sees it. Every resource is tagged `Project=peekaboo` and `ManagedBy=terraform`.
 
-The API runs as one ECS Fargate task (ARM64, 0.25 vCPU, 0.5 GB) in a public subnet with a public IP, in the "app" security group. It accepts port 3000 only from the VPC link of an API Gateway HTTP API, which is its HTTPS address, `https://<id>.execute-api.us-east-1.amazonaws.com`. The address changes on every `up` after a `down`, and a request may take at most 30 s. The task runs the production image (`NODE_ENV=production`, so [test mode](#test-mode) is refused) and connects to the database with `DATABASE_SSL=verify`. `AUTH_TOKEN_SECRET` is generated by Terraform into Secrets Manager (it is also in the encrypted Terraform state), and the database user and password come from the RDS secret. When RDS changes the password, every 7 days, the API's health check fails and ECS replaces the task, which reads the new one: expect a short break. Logs are in CloudWatch, in `/ecs/peekaboo-api`, for 7 days. The first Check queue and its dead-letter queue exist, with the local settings, but nothing reads them until the workers are deployed.
+The API runs as one ECS Fargate task (ARM64, 0.25 vCPU, 0.5 GB) in a public subnet with a public IP, in the "app" security group. It accepts port 3000 only from the VPC link of an API Gateway HTTP API, which is its HTTPS address, `https://<id>.execute-api.us-east-1.amazonaws.com`. The address changes on every `up` after a `down`, and a request may take at most 30 s. The task runs the production image (`NODE_ENV=production`, so [test mode](#test-mode) is refused) and connects to the database with `DATABASE_SSL=verify`. `AUTH_TOKEN_SECRET` is generated by Terraform into Secrets Manager (it is also in the encrypted Terraform state), and the database user and password come from the RDS secret. When RDS changes the password, every 7 days, the API's health check fails and ECS replaces the task, which reads the new one: expect a short break. Logs are in CloudWatch, in `/ecs/peekaboo-api`, for 7 days.
 
-**Cost:** about $22–27 a month while up: the database, its storage and secret (about $13–15), the API task and its public IP (about $7–11), the other secret, and small amounts for API Gateway, ECR and logs. These are typical prices, not checked against a bill. While down, only the state bucket costs anything, a few cents a month.
+Five more ECS services of one task each, with no port, run the rest of the pipeline. Each has its own task role with only what it needs, and its own log group, `/ecs/peekaboo-<service>`, kept 7 days:
+
+| Service | Image | Size | Security group |
+|---|---|---|---|
+| `scheduler` | `peekaboo-api` | 0.25 vCPU, 0.5 GB | app |
+| `plain-check-worker` | `peekaboo-api` | 0.25 vCPU, 0.5 GB | worker |
+| `alert-sender` | `peekaboo-api` | 0.25 vCPU, 0.5 GB | app |
+| `first-check-worker` | `peekaboo-worker` (Chromium) | 0.5 vCPU, 1 GB | worker |
+| `browser-check-worker` | `peekaboo-worker` (Chromium) | 0.5 vCPU, 1 GB | worker |
+
+The queues `peekaboo-first-check`, `peekaboo-plain-check` and `peekaboo-browser-check` have the local settings, each with its `-dead` queue. The "worker" security group takes nothing in and lets out only to addresses outside `10.0.0.0/8` and to the database: a second layer behind the [address check](#internal-addresses). It cannot block the ECS task metadata endpoint. Chromium runs with its sandbox off, as locally: settle that before you share the address with anyone. The Alert sender sends through SES from `ses_from_address`. The services read the database password when they start and, unlike the API, have no health check: after RDS changes the password (every 7 days), run `up` again.
+
+**Cost:** about $42–52 a month while up: the database, its storage and secret (about $13–15), the API task and its public IP (about $7–11), the five other services and their public IPs (about $20–25), the other secret, and small amounts for API Gateway, SQS, SES, ECR and logs. These are typical prices, not checked against a bill. While down, only the state bucket costs anything, a few cents a month.
 
 **`down` deletes the database and all its data for good**: there is no final snapshot and no deletion protection. It removes everything else too, images included, but never the state bucket.
 
@@ -559,7 +571,7 @@ brew install hashicorp/tap/terraform awscli
 terraform version   # 1.17.x
 ```
 
-`up` also builds the API image with Docker, for ARM64, which a Mac with Apple silicon builds natively.
+`up` also builds the two images with Docker, for ARM64, which a Mac with Apple silicon builds natively. The first push of the worker image, with Chromium, is slow.
 
 ### Sign in
 
@@ -602,6 +614,18 @@ The API checks that sign-in tokens were issued for your Google client ID (see [S
 echo 'google_client_id = "YOUR_CLIENT_ID.apps.googleusercontent.com"' > infra/env.auto.tfvars
 ```
 
+### SES From address (once)
+
+The Alert sender needs a From address at a domain verified in SES in `us-east-1` (set up by hand, see [Email (SES)](#email-ses)). Add it to `infra/env.auto.tfvars`:
+
+```sh
+echo 'ses_from_address = "Peekaboo <alerts@YOUR_DOMAIN>"' >> infra/env.auto.tfvars
+```
+
+`up` refuses to start without it. The sender's role may send only from that domain. While your SES account is in the sandbox, SES delivers only to verified addresses: verify your own (in the SES console, Identities, Create identity, Email address) and sign in to the extension with it.
+
+To pause sending, add `alert_sending_paused = true` to `infra/env.auto.tfvars` and run `up` again: the sender restarts with `ALERT_SENDING_PAUSED=true`. Remove it, or set `false`, and run `up` again to send what was held back.
+
 ### Up and down
 
 ```sh
@@ -611,11 +635,11 @@ infra/env.sh down
 
 Each shows the account and runs `terraform init`. `up` then:
 
-1. Refuses uncommitted changes, since the image is tagged with the git commit, and refuses to go on without `infra/env.auto.tfvars` (or `TF_VAR_google_client_id`).
-2. Applies everything with no API task yet: you check the plan and type `yes`.
-3. Builds the production image (`docker build --platform linux/arm64 --target production`) and pushes it to ECR.
-4. Runs the migrations as a one-off ECS task, and waits for it. If they fail, it stops and prints the command that shows their logs; the API is not started.
-5. Applies again with one API task (type `yes`), and waits until it is healthy.
+1. Refuses uncommitted changes, since the images are tagged with the git commit, and refuses to go on without `infra/env.auto.tfvars` (or `TF_VAR_google_client_id`). Terraform refuses a missing variable, such as `ses_from_address`, before changing anything.
+2. Applies everything with no task yet: you check the plan and type `yes`.
+3. Builds the production images (`docker build --platform linux/arm64 --target production`) of `server/Dockerfile` and `server/Dockerfile.worker`, and pushes them to `peekaboo-api` and `peekaboo-worker` in ECR.
+4. Runs the migrations as a one-off ECS task, and waits for it. If they fail, it stops and prints the command that shows their logs; nothing is started.
+5. Applies again with one task of the API and of each service (type `yes`), and waits until the API is healthy and the services run.
 6. Prints the API's address.
 
 `down` destroys everything after you type `yes`. If a command stops with an error, it shows the message and exits non-zero; fix the cause and run the same command again. Without `infra/backend.hcl` it refuses to run. After `up`, `terraform -chdir=infra/env output` shows the VPC, subnets, "app" security group, database endpoint, port and name, the ARN of the password secret, and the API's address.
@@ -639,6 +663,13 @@ curl -i "$api/test/me"   # 404
 ```
 
 Then, with the address in `extension/config.js`, sign in with the extension and list your Watches.
+
+A Change must arrive by email: create a Watch from the extension on a page you control, wait for it to be confirmed, change the text it watches, and within its interval (plus about a minute) the Change email arrives at your address. If not, read the logs of each step:
+
+```sh
+aws logs tail /ecs/peekaboo-scheduler --since 30m   # also: -first-check-worker, -plain-check-worker,
+                                                    # -browser-check-worker, -alert-sender
+```
 
 After `down`, only the state bucket may be left:
 

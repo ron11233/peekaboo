@@ -205,8 +205,10 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 
 ### Operations
 - Containers on ECS Fargate, PostgreSQL on RDS, Terraform with state in S3. The environment is temporary.
-- Terraform lives in `infra/`: `infra/bootstrap` creates the state bucket once, `infra/env` holds the network, database and API, and `infra/env.sh up|down` creates or removes them.
-- The API runs as an ECS service behind an API Gateway HTTP API (through a VPC link and Cloud Map), which gives it its HTTPS address. `infra/env.sh up` builds and pushes its image, then runs the migrations as a one-off "migrate" task before the API starts.
+- Terraform lives in `infra/`: `infra/bootstrap` creates the state bucket once, `infra/env` holds the network, database, queues, API and the other services, and `infra/env.sh up|down` creates or removes them.
+- The API runs as an ECS service behind an API Gateway HTTP API (through a VPC link and Cloud Map), which gives it its HTTPS address. `infra/env.sh up` builds and pushes both images, then runs the migrations as a one-off "migrate" task before anything starts.
+- The scheduler, the plain-check worker, the browser-check worker, the first-check worker and the Alert sender run as five more ECS services of one task each, with no port. The scheduler, the plain-check worker and the Alert sender run the API's image; the two workers with a browser run the worker image (`server/Dockerfile.worker`, production stage), which holds Chromium. The plain-check and browser-check queues have dead-letter queues, as the first-check queue does. The Alert sender sends through SES from `ses_from_address`.
+- The three workers that open pages are in their own "worker" security group: no inbound rule, and outbound only to addresses outside `10.0.0.0/8` and to the database on port 5432. This is a second layer behind the address checks in the code. The scheduler and the Alert sender share the API's "app" group.
 - Workers scale on queue backlog.
 - GitHub Actions runs tests on pull requests that change more than text, and on request. Deployment is manual.
 - CloudWatch alarms, with proposed thresholds: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes.
@@ -253,7 +255,7 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - How long a sign-in lasts.
 - Whether the MVP includes account deletion.
 - Scale beyond 10,000 Watches.
-- AWS cost against the earlier budget of about $50 a month. The network, database and API cost an estimated $22–27 a month while up (typical prices, not confirmed against a bill).
+- AWS cost against the earlier budget of about $50 a month. The whole environment costs an estimated $42–52 a month while up (typical prices, not confirmed against a bill).
 
 ### Known limitations
 - A position-only selector can read the wrong item.
@@ -267,6 +269,9 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - An error of our own that lasts about 8 minutes sets jobs aside.
 - PostgreSQL is a single point of failure.
 - An Alert to an address on SES's suppression list counts as sent but never arrives.
+- On AWS, Chromium runs without its sandbox. This must be settled before the address is shared with anyone.
+- Network rules cannot block the ECS task metadata endpoint (`169.254.170.2`) from the workers; only the address checks in the code keep pages from it.
+- RDS changes the database password every 7 days. The API's health check replaces its task, but the services without a health check (scheduler, workers, Alert sender) fail until `infra/env.sh up` is run again.
 
 ### Build order
 Skeleton; core loop; extension; browser worker and email; failures and protection; AWS; load test. Nothing is deployed publicly before the protections are complete. SES needs a verified domain and approval to leave its sandbox. Docker Compose is not currently available on the development machine.

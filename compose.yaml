@@ -34,6 +34,12 @@ x-server-build: &server-build
   context: ./server
   target: dev
 
+# The same for server/Dockerfile.worker, the image with Chromium.
+x-worker-build: &worker-build
+  context: ./server
+  dockerfile: Dockerfile.worker
+  target: dev
+
 services:
   db:
     image: postgres:18
@@ -117,9 +123,7 @@ services:
   # Takes first Check jobs from the queue and reads the pages, with a browser if needed. An image
   # with Chromium, shared with browser-check-worker, no port.
   worker:
-    build:
-      context: ./server
-      dockerfile: Dockerfile.worker
+    build: *worker-build
     init: true
     command: ['npm', 'run', 'start:worker:dev']
     environment:
@@ -182,9 +186,7 @@ services:
   # Takes browser-check jobs from the queue and records a Check for each, reading the page with a
   # browser. Same image as the worker, no port.
   browser-check-worker:
-    build:
-      context: ./server
-      dockerfile: Dockerfile.worker
+    build: *worker-build
     init: true
     command: ['npm', 'run', 'start:browser-check-worker']
     environment:

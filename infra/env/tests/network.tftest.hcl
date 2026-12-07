@@ -123,9 +123,9 @@ run "r5_database_accepts_5432_only_from_the_app_security_group" {
     condition = alltrue([
       for rule in aws_security_group.db.ingress :
       rule.from_port == 5432 && rule.to_port == 5432 && rule.protocol == "tcp" &&
-      rule.security_groups == toset([aws_security_group.app.id])
+      rule.security_groups == toset([aws_security_group.app.id, aws_security_group.worker.id])
     ])
-    error_message = "[R5] The database ingress rule must allow TCP 5432 from the app security group."
+    error_message = "[R5] The database ingress rule must allow TCP 5432 from exactly the app and worker security groups."
   }
 
   assert {
