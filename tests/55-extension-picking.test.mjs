@@ -16,7 +16,7 @@
 //     text } for the tab in chrome.storage.session (key `pick:<tabId>`); pageAddress is the tab's
 //     address without the fragment; the selector matches exactly that element; text is the
 //     element's visible text with whitespace collapsed and trimmed. The bar shows
-//     Picked: “<text>” with Pick again and Cancel, and the outline stays on the element.
+//     Picked: “<text>” with Watch this, Pick again and Cancel, and the outline stays on the element.
 //     { type: 'getPick', tabId } to the background answers { pick } (null when there is none).
 // R6  Refused at the click, picking kept on: a photo or an iframe, "This part has no text to
 //     watch. Pick another."; content in a shadow root, "This part can't be read. Pick another.";
@@ -399,7 +399,7 @@ test('[R2][R3][R4][R5][R11] hovering outlines the element, clicking picks it wit
   await clickOn(shop, '.price');
   await message(shop, 'Picked: “£19.99”');
   state = await picker(shop);
-  assert.deepEqual(state.buttons, ['Pick again', 'Cancel']);
+  assert.deepEqual(state.buttons, ['Watch this', 'Pick again', 'Cancel']);
   await outlined(shop, '.price');
   // The outline stays on the picked element.
   await hover(shop, '#title');

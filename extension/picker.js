@@ -3,7 +3,9 @@
 // the pointer events or the click; the element underneath is found with elementsFromPoint. The
 // cover, outline and bar live in a shadow root, so the page's styles cannot change them. It tells
 // the background { type: 'picked', selector, alternatives, text, address } or { type: 'cancelPicking' }.
-// Page text is only ever set as text (textContent), and never logged.
+// After a pick, Watch this creates a Watch, and the bar asks the background for its value until it
+// has one, then offers Confirm or Discard (createWatch, pollWatch, confirmWatch, discardWatch; see
+// background.js). Page text and values are only ever set as text (textContent), and never logged.
 (() => {
   // Already picking in this page: carry on.
   if (globalThis.peekabooPicking) return;
@@ -15,6 +17,18 @@
   const NO_TEXT = 'This part has no text to watch. Pick another.';
   const CANT_READ = "This part can't be read. Pick another.";
   const TOO_MUCH = 'This part has too much text to watch. Pick another.';
+  const CHECKING = 'Checking the page…';
+  const DIFFERENT = 'This is not what you picked: check before confirming.';
+  const GONE = 'This Watch no longer exists. Try again.';
+  const TOO_LONG = 'This took too long. Try again.';
+  // The refusals of Create Watch, by their reason.
+  const REFUSALS = {
+    address_not_allowed: "Peekaboo can't watch pages at this address.",
+    watch_limit_reached: 'You have 20 Watches waiting or active. Delete one to add another.',
+    creation_rate_limited: "You've created 10 Watches in the last hour. Try again later.",
+    first_check_not_queued: "Peekaboo couldn't start checking this page. Try again.",
+    invalid_input: "Peekaboo can't watch this part. Pick another.",
+  };
   // Stopped inside the picker, so the page never sees them.
   const POINTER_EVENTS = [
     'click', 'dblclick', 'auxclick', 'contextmenu', 'mousedown', 'mouseup', 'mousemove',
@@ -35,11 +49,14 @@
       font: 14px/1.4 system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
     }
     .message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .warning { color: #fdd663; }
     button { font: inherit; cursor: pointer; }
   `;
 
   const selectorModule = import(chrome.runtime.getURL('selector.js'));
-  // The page may be going away, or the extension reloaded: then there is no one to tell.
+  const messagesModule = import(chrome.runtime.getURL('messages.js'));
+  // The page may be going away, or the extension reloaded: then there is no one to tell, and the
+  // answer is undefined.
   const tell = (message) => chrome.runtime.sendMessage(message).catch(() => {});
 
   const make = (tag, part, className = part) => {
@@ -60,14 +77,24 @@
   const outline = make('div', 'outline');
   const bar = make('div', 'bar');
   const message = make('span', 'message');
+  const warning = make('span', 'warning');
   const buttons = make('span', null, 'buttons');
-  bar.append(message, buttons);
+  bar.append(message, warning, buttons);
   root.append(style, cover, outline, bar);
 
-  // 'picking', or 'picked' once an element is picked.
+  // 'picking' until an element is picked; then clicks on the page pick nothing.
   let state = 'picking';
-  // The element outlined.
+  // The element outlined, and its text once picked.
   let target = null;
+  let pickedText = '';
+  // Counts the waits for a value: a wait whose number is no longer current stops.
+  let waits = 0;
+  let pollTimer = null;
+
+  function stopWaiting() {
+    waits += 1;
+    clearTimeout(pollTimer);
+  }
 
   function button(text, onClick) {
     const made = document.createElement('button');
@@ -77,17 +104,94 @@
     return made;
   }
 
-  function showPicking(text = PROMPT) {
-    state = 'picking';
+  const cut = (text) => (text.length > SHOWN_TEXT ? `${text.slice(0, SHOWN_TEXT)}…` : text);
+  const collapsed = (text) => text.replace(/\s+/g, ' ').trim();
+
+  function show(text, choices, note = '') {
     message.textContent = text;
-    buttons.replaceChildren(button('Cancel', end));
+    warning.textContent = note;
+    warning.hidden = !note;
+    buttons.replaceChildren(...choices);
+  }
+
+  // Buttons stay disabled while their call runs.
+  function disableButtons() {
+    for (const each of buttons.querySelectorAll('button')) each.disabled = true;
+  }
+
+  function showPicking(text = PROMPT) {
+    stopWaiting();
+    state = 'picking';
+    show(text, [button('Cancel', end)]);
   }
 
   function showPicked(text) {
     state = 'picked';
-    const shown = text.length > SHOWN_TEXT ? `${text.slice(0, SHOWN_TEXT)}…` : text;
-    message.textContent = `Picked: “${shown}”`;
-    buttons.replaceChildren(button('Pick again', pickAgain), button('Cancel', end));
+    pickedText = text;
+    show(`Picked: “${cut(text)}”`, [button('Watch this', watch), button('Pick again', pickAgain), button('Cancel', end)]);
+  }
+
+  const showRetry = (text) => show(text, [button('Try again', watch), button('Cancel', end)]);
+
+  async function showProblem(problem) {
+    const { PROBLEMS } = await messagesModule;
+    // Signing in again happens in the popup.
+    if (problem === 'ended') show(PROBLEMS.ended, [button('Cancel', end)]);
+    else showRetry(REFUSALS[problem] ?? PROBLEMS.unreachable);
+  }
+
+  // Watch this, and Try again: creates a Watch from the stored pick, then waits for its value.
+  async function watch() {
+    stopWaiting();
+    const wait = waits;
+    state = 'watching';
+    disableButtons();
+    const created = await tell({ type: 'createWatch' });
+    if (wait !== waits) return;
+    if (!created?.ok) return showProblem(created?.problem);
+    show(CHECKING, [button('Cancel', end)]);
+    const started = Date.now();
+    const poll = async () => {
+      const answer = await tell({ type: 'pollWatch' });
+      if (wait !== waits) return;
+      if (answer?.value !== undefined) return showValue(answer.value);
+      if (answer?.failureReason) {
+        const { reasonSentence, PROBLEMS } = await messagesModule;
+        return showRetry(reasonSentence(answer.failureReason) ?? PROBLEMS.unreachable);
+      }
+      if (answer?.gone) return showRetry(GONE);
+      if (answer?.problem === 'ended') return showProblem('ended');
+      // Waiting, or the API out of reach for now.
+      if (Date.now() - started >= created.timeLimitMs) {
+        await tell({ type: 'discardWatch' });
+        if (wait !== waits) return;
+        return answer?.waiting ? showRetry(TOO_LONG) : showProblem('unreachable');
+      }
+      pollTimer = setTimeout(poll, created.pollIntervalMs);
+    };
+    pollTimer = setTimeout(poll, created.pollIntervalMs);
+  }
+
+  function showValue(value) {
+    const note = collapsed(value) === collapsed(pickedText) ? '' : DIFFERENT;
+    show(`The service sees: “${cut(value)}”`, [
+      button('Confirm', () => confirm(value)),
+      button('Discard', discard),
+    ], note);
+  }
+
+  async function confirm(value) {
+    disableButtons();
+    const answer = await tell({ type: 'confirmWatch' });
+    if (answer?.ok) show(`Watching “${cut(value)}”. You'll get an email when it changes.`, [button('Done', end)]);
+    else if (answer?.gone) showRetry(GONE);
+    else showProblem(answer?.problem);
+  }
+
+  async function discard() {
+    disableButtons();
+    await tell({ type: 'discardWatch' });
+    pickAgain();
   }
 
   function draw() {
@@ -146,8 +250,9 @@
     end();
   }
 
-  // Removes the picker, and the stored result.
+  // Removes the picker, and the stored result. The background also deletes a Pending Watch.
   function end() {
+    stopWaiting();
     host.remove();
     window.removeEventListener('scroll', draw, true);
     window.removeEventListener('resize', draw);
