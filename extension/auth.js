@@ -9,8 +9,14 @@ const RENEW_BEFORE_SECONDS = 30;
 
 // The refresh token was refused: the stored sign-in is wiped. Also thrown when signed out.
 export class SignInEnded extends Error {}
-// The API could not be reached, or answered 5xx. The sign-in is kept.
-export class Unreachable extends Error {}
+// The API could not be reached, or answered 5xx. The sign-in is kept. `response` is the 5xx answer,
+// if there was one.
+export class Unreachable extends Error {
+  constructor(response) {
+    super();
+    this.response = response;
+  }
+}
 // Google's ID token was not for this sign-in, or the API refused it. Nothing is stored.
 export class SignInRefused extends Error {}
 
@@ -39,7 +45,7 @@ async function callApi(path, init) {
   } catch {
     throw new Unreachable();
   }
-  if (response.status >= 500) throw new Unreachable();
+  if (response.status >= 500) throw new Unreachable(response);
   return response;
 }
 

@@ -1,20 +1,7 @@
 // The popup only shows the state: the background service worker does the work. Page text is
 // always set as text (textContent), never as HTML.
-const MESSAGES = {
-  ended: 'Your sign-in has ended, please sign in again',
-  unreachable: "Can't reach Peekaboo, try again",
-  cantPick: "Peekaboo can't pick on this page",
-};
-// The reason sentences of the Broken email (server/src/alerts/broken-email.ts): keep them the same.
-const REASONS = {
-  page_gone: 'the page no longer exists',
-  blocked: 'the site refused our request',
-  unreachable: 'the page could not be reached',
-  element_not_found: 'the element you picked was not found; the item may be sold out, or the page redesigned',
-  value_too_long: 'the text of the element is now too long to watch',
-  address_not_allowed: 'the page, or where it redirects to, is at an address that is not allowed',
-  page_too_large: 'the page is larger than 5 MB',
-};
+import { PROBLEMS as MESSAGES, REASONS, reasonSentence } from './messages.js';
+
 const STATUS = { active: 'Watching', pending: 'Waiting for confirmation', broken: 'Stopped' };
 const ADVICE = 'Create a new Watch to keep watching.';
 
@@ -77,8 +64,7 @@ const when = (at) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium
 function reasonText({ status, failureReason }) {
   const reason = REASONS[failureReason];
   if (status === 'broken') return `${reason ? `Stopped: ${reason}.` : 'Stopped.'} ${ADVICE}`;
-  if (reason) return `${reason[0].toUpperCase()}${reason.slice(1)}.`;
-  return null;
+  return reasonSentence(failureReason);
 }
 
 function pageLink(address) {

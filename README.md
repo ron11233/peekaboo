@@ -381,7 +381,7 @@ node --test tests/53-extension-sign-in.test.mjs
 
 ### Your Watches
 
-Once signed in, the popup lists your Watches, newest first, each time it opens: the page's host (a link that opens the page in a new tab), the status ("Watching", "Waiting for confirmation" or "Stopped"), the value and the last Change. A Broken Watch gives its reason and says to create a new Watch; the reason sentences in `extension/popup.js` are copied from the Broken email (`server/src/alerts/broken-email.ts`), so change both together. **Delete**, then **Yes**, deletes a Watch. The popup asks the background service worker with `{ type: 'listWatches' }` and `{ type: 'deleteWatch', id }`, which calls `GET /watches` and `DELETE /watches/<id>` through `apiFetch`. Its tests:
+Once signed in, the popup lists your Watches, newest first, each time it opens: the page's host (a link that opens the page in a new tab), the status ("Watching", "Waiting for confirmation" or "Stopped"), the value and the last Change. A Broken Watch gives its reason and says to create a new Watch; the reason sentences in `extension/messages.js`, which the popup and the in-page bar share, are copied from the Broken email (`server/src/alerts/broken-email.ts`), so change both together. **Delete**, then **Yes**, deletes a Watch. The popup asks the background service worker with `{ type: 'listWatches' }` and `{ type: 'deleteWatch', id }`, which calls `GET /watches` and `DELETE /watches/<id>` through `apiFetch`. Its tests:
 
 ```sh
 node --test tests/54-extension-watches.test.mjs
@@ -392,12 +392,27 @@ node --test tests/54-extension-watches.test.mjs
 Once signed in, **Pick an element** (above the Watch list) closes the popup and starts picking on the current tab: the element under the pointer is outlined, and clicking it picks it without the page seeing the click. A bar at the bottom shows `Picked: “<text>”` with **Pick again** and **Cancel**. Elements with no text (photos, iframes), inside a shadow root, or with over 2,000 characters are refused, and picking goes on. **Esc**, **Cancel**, or leaving or reloading the page ends it and keeps nothing. On pages Chrome keeps extensions out of (`chrome://`, the Web Store), the popup says "Peekaboo can't pick on this page".
 
 - The background service worker injects `extension/picker.js` (`chrome.scripting`, with the `activeTab` permission), which loads `selector.js` as a web-accessible resource. The picker's cover, outline and bar live in a shadow root, so the page's styles don't reach them. The cover stops pointer events before they reach the page's own elements and bubbling listeners; listeners the page added earlier on `window` in the capture phase still see them, aimed at the picker's host element (a known limitation).
-- The background keeps each tab's pick in `chrome.storage.session` under `pick:<tabId>`, as `{ pageAddress, selector, alternatives, text }` (`pageAddress` without the `#…` part), and removes it when picking ends (Esc, Cancel, leaving or reloading the page), on **Pick again**, or when the tab closes. A page that changes its own address (`history.pushState`, the `#…` part, or Back between addresses of the same page) keeps the pick and the bar; `pageAddress` is the address at the click. A page change is noticed by the picker itself (`pagehide`), so if a page crashes, its pick stays until the tab closes or the next pick. `{ type: 'getPick', tabId }` reads it. Nothing is sent to the API yet.
+- The background keeps each tab's pick in `chrome.storage.session` under `pick:<tabId>`, as `{ pageAddress, selector, alternatives, text }` (`pageAddress` without the `#…` part), and removes it when picking ends (Esc, Cancel, leaving or reloading the page), on **Pick again**, or when the tab closes. A page that changes its own address (`history.pushState`, the `#…` part, or Back between addresses of the same page) keeps the pick and the bar; `pageAddress` is the address at the click. A page change is noticed by the picker itself (`pagehide`), so if a page crashes, its pick stays until the tab closes or the next pick. `{ type: 'getPick', tabId }` reads it.
 
 Its tests load a copy of the extension whose manifest also has `<all_urls>` host access, since a test cannot click the toolbar icon that grants `activeTab`:
 
 ```sh
 node --test tests/55-extension-picking.test.mjs
+```
+
+### Creating a Watch
+
+After a pick, **Watch this** creates a Watch from it (`POST /watches`) and the bar says "Checking the page…". The bar asks for the Watch every 2 seconds (`GET /watches/<id>`) until the service has read the page, then shows `The service sees: “<value>”` with **Confirm** and **Discard**; if that differs from the text you picked, it adds "This is not what you picked: check before confirming." **Confirm** makes the Watch Active with that value as its Baseline and says you'll get an email when it changes; **Done** closes the bar. **Discard** deletes the Watch and goes back to picking.
+
+- With no value after 60 seconds, or when the first Check gives a reason (for example the element was not found), the extension deletes the Watch and says why, with **Try again** (a new Watch from the same pick) and **Cancel**. The poll interval and the time limit are `POLL_INTERVAL_MS` and `CHECK_TIME_LIMIT_MS` in `extension/config.js`.
+- Refusals of the create (address not allowed, the 20-Watch limit, 10 creations an hour, the first Check not queued, a part the service can't watch), an ended sign-in and an API out of reach are each explained in the bar.
+- **Cancel**, **Esc**, leaving or reloading the page, or closing the tab while the Watch is still Pending deletes it. If that delete fails, the clean-up removes the Pending Watch after 24 hours.
+- The background service worker makes every call (`createWatch`, `pollWatch`, `confirmWatch` and `discardWatch` messages, described in `extension/background.js`), and keeps the tab's Pending Watch id in `chrome.storage.session` under `watch:<tabId>`.
+
+Its tests run the real worker on pages of the fake shop, which the test's Chromium reaches at the worker's address `http://fake-shop:8080/…`, and a copy of the extension with a 1-second interval and a 20-second limit:
+
+```sh
+node --test tests/56-extension-create-watch.test.mjs
 ```
 
 ### Selector builder
