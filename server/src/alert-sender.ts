@@ -5,13 +5,19 @@ import { AlertSenderService } from './alerts/alert-sender.service.js';
 import { readAlertSettings } from './alerts/alert-settings.js';
 import { EmailSender } from './alerts/email-sender.js';
 import { FakeInboxEmailSender } from './alerts/fake-inbox-email-sender.js';
+import { SesEmailSender } from './alerts/ses-email-sender.js';
 import { DatabaseModule } from './database/database-module.js';
 
 const settings = readAlertSettings(process.env);
+const { email } = settings;
+const emailSender =
+  email.sender === 'ses'
+    ? new SesEmailSender(email.fromAddress, email.region, email.endpoint)
+    : new FakeInboxEmailSender(email.fakeInboxUrl);
 
 @Module({
   imports: [DatabaseModule],
-  providers: [AlertSenderService, { provide: EmailSender, useValue: new FakeInboxEmailSender(settings.fakeInboxUrl) }],
+  providers: [AlertSenderService, { provide: EmailSender, useValue: emailSender }],
 })
 class AlertSenderModule {}
 
@@ -38,6 +44,7 @@ const timer = setInterval(wake, settings.backupIntervalSeconds * 1000);
 const listening = listenForAlerts(wake, stopping.signal);
 
 logger.log('Alert sender started');
+logger.log(email.sender === 'ses' ? `Sending through Amazon SES in ${email.region}` : 'Sending to the fake inbox');
 if (settings.paused) logger.warn('Alert sending is paused (ALERT_SENDING_PAUSED): Alerts wait unsent');
 while (!stopping.signal.aborted) {
   if (!pending) await new Promise<void>((resolve) => (resume = resolve));

@@ -1,5 +1,5 @@
 import type { FailureReason } from '../watches/failure-reason.js';
-import { escapeHtml, pageOf } from './email-page.js';
+import { escapeHtml, footer, pageOf } from './email-page.js';
 import type { Email } from './email-sender.js';
 
 const REASONS: Record<FailureReason, string> = {
@@ -38,6 +38,7 @@ export function brokenEmail({ to, pageAddress, failureReason, lastValue }: Broke
 <p>${escapeHtml(lastValue)}</p>
 <p><strong>Page:</strong> ${link}</p>
 <p>${ADVICE}</p>
+<p>${escapeHtml(footer(host))}</p>
 </body>
 </html>
 `,
@@ -52,6 +53,8 @@ Page:
 ${pageAddress}
 
 ${ADVICE}
+
+${footer(host)}
 `,
   };
 }
