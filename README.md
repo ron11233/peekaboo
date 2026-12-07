@@ -560,7 +560,9 @@ Five more ECS services of one task each, with no port, run the rest of the pipel
 
 The queues `peekaboo-first-check`, `peekaboo-plain-check` and `peekaboo-browser-check` have the local settings, each with its `-dead` queue. The "worker" security group takes nothing in and lets out only to addresses outside `10.0.0.0/8` and to the database: a second layer behind the [address check](#internal-addresses). It cannot block the ECS task metadata endpoint. Chromium runs with its sandbox off, as locally: settle that before you share the address with anyone. The Alert sender sends through SES from `ses_from_address`. The services read the database password when they start and, unlike the API, have no health check: after RDS changes the password (every 7 days), run `up` again.
 
-**Cost:** about $42–52 a month while up: the database, its storage and secret (about $13–15), the API task and its public IP (about $7–11), the five other services and their public IPs (about $20–25), the other secret, and small amounts for API Gateway, SQS, SES, ECR and logs. These are typical prices, not checked against a bill. While down, only the state bucket costs anything, a few cents a month.
+**Alarms:** 11 CloudWatch alarms email `alarm_email` through the SNS topic `peekaboo-alarms` when they go off and again when they clear (see [Alarms](#alarms)).
+
+**Cost:** about $44–55 a month while up: the database, its storage and secret (about $13–15), the API task and its public IP (about $7–11), the five other services and their public IPs (about $20–25), the other secret, small amounts for API Gateway, SQS, SES, ECR and logs, and about $2–3 for the custom metrics and alarms. These are typical prices, not checked against a bill. While down, only the state bucket costs anything, a few cents a month.
 
 **`down` deletes the database and all its data for good**: there is no final snapshot and no deletion protection. It removes everything else too, images included, but never the state bucket.
 
@@ -624,7 +626,17 @@ echo 'ses_from_address = "Peekaboo <alerts@YOUR_DOMAIN>"' >> infra/env.auto.tfva
 
 `up` refuses to start without it. The sender's role may send only from that domain. While your SES account is in the sandbox, SES delivers only to verified addresses: verify your own (in the SES console, Identities, Create identity, Email address) and sign in to the extension with it.
 
-To pause sending, add `alert_sending_paused = true` to `infra/env.auto.tfvars` and run `up` again: the sender restarts with `ALERT_SENDING_PAUSED=true`. Remove it, or set `false`, and run `up` again to send what was held back.
+To pause sending, add `alert_sending_paused = true` to `infra/env.auto.tfvars` and run `up` again: the sender restarts with `ALERT_SENDING_PAUSED=true`. Remove it, or set `false`, and run `up` again to send what was held back. While sending is paused, the unsent-Alert alarm goes off after about 10 minutes.
+
+### Alarm email (once)
+
+The [alarms](#alarms) are emailed to you. Add your address to `infra/env.auto.tfvars`:
+
+```sh
+echo 'alarm_email = "YOU@EXAMPLE.COM"' >> infra/env.auto.tfvars
+```
+
+`up` refuses to start without it. After each `up` that follows a `down`, AWS sends "AWS Notification - Subscription Confirmation" to that address: click its link, or no alarm email arrives.
 
 ### Up and down
 
@@ -635,11 +647,11 @@ infra/env.sh down
 
 Each shows the account and runs `terraform init`. `up` then:
 
-1. Refuses uncommitted changes, since the images are tagged with the git commit, and refuses to go on without `infra/env.auto.tfvars` (or `TF_VAR_google_client_id`). Terraform refuses a missing variable, such as `ses_from_address`, before changing anything.
-2. Applies everything with no task yet: you check the plan and type `yes`.
+1. Refuses uncommitted changes, since the images are tagged with the git commit, and refuses to go on without `infra/env.auto.tfvars` (or `TF_VAR_google_client_id`). Terraform refuses a missing variable, such as `ses_from_address` or `alarm_email`, before changing anything.
+2. Applies everything with no task yet, and the alarms' emails off: you check the plan and type `yes`.
 3. Builds the production images (`docker build --platform linux/arm64 --target production`) of `server/Dockerfile` and `server/Dockerfile.worker`, and pushes them to `peekaboo-api` and `peekaboo-worker` in ECR.
 4. Runs the migrations as a one-off ECS task, and waits for it. If they fail, it stops and prints the command that shows their logs; nothing is started.
-5. Applies again with one task of the API and of each service (type `yes`), and waits until the API is healthy and the services run.
+5. Applies again with one task of the API and of each service, and the alarms' emails on (type `yes`), and waits until the API is healthy and the services run.
 6. Prints the API's address.
 
 `down` destroys everything after you type `yes`. If a command stops with an error, it shows the message and exits non-zero; fix the cause and run the same command again. Without `infra/backend.hcl` it refuses to run. After `up`, `terraform -chdir=infra/env output` shows the VPC, subnets, "app" security group, database endpoint, port and name, the ARN of the password secret, and the API's address.
@@ -671,6 +683,14 @@ aws logs tail /ecs/peekaboo-scheduler --since 30m   # also: -first-check-worker,
                                                     # -browser-check-worker, -alert-sender
 ```
 
+An alarm must arrive by email. With the subscription confirmed, stop the scheduler:
+
+```sh
+aws ecs update-service --cluster peekaboo --service peekaboo-scheduler --desired-count 0
+```
+
+Within about 6 minutes, "ALARM: peekaboo-scheduler-stopped" arrives. Start it again with `--desired-count 1` (or run `up`), and within a few minutes "OK: peekaboo-scheduler-stopped" arrives. In the CloudWatch console, Metrics, the `Peekaboo` namespace shows `SchedulerRuns`, `Checks`, `ChecksChanged`, `ChecksFailed` and `OldestUnsentAlertSeconds`.
+
 After `down`, only the state bucket may be left:
 
 ```sh
@@ -679,6 +699,30 @@ aws resourcegroupstaggingapi get-resources --region us-east-1 \
 ```
 
 The tag list can show a deleted resource for a while; check again later if the list has more than the bucket.
+
+### Alarms
+
+Each alarm emails `alarm_email` when it goes off (ALARM) and when it clears (OK). Its description says where to look. They are quiet while `up` runs no task.
+
+| Alarm | Goes off when | Look at |
+|---|---|---|
+| `peekaboo-<queue>-oldest-job` (first-check, plain-check, browser-check) | a job has waited over 5 minutes | the worker's log group |
+| `peekaboo-<queue>-dead-letters` | the `-dead` queue holds a job | the worker's log group, then the jobs |
+| `peekaboo-alert-unsent` | an Alert has waited unsent over 10 minutes (3 minutes in a row), sending is paused, or the Alert sender prints nothing for 3 minutes | `/ecs/peekaboo-alert-sender` |
+| `peekaboo-alert-set-aside` | an Alert was set aside in the last 5 minutes; it clears by itself | `/ecs/peekaboo-alert-sender` |
+| `peekaboo-scheduler-stopped` | the scheduler has not run in any of the last 5 minutes | `/ecs/peekaboo-scheduler` |
+| `peekaboo-checks-changed` | over 20% of Checks found a Change across 15 minutes | the check workers' log groups |
+| `peekaboo-checks-failed` | over 30% of Checks failed across 15 minutes | the check workers' log groups |
+
+The two rate alarms count only when there were at least 20 Checks in those 15 minutes, so a small environment gets none. The scheduler and the Alert sender print their metrics as JSON lines in CloudWatch's embedded metric format (`server/src/metrics.ts`); CloudWatch reads them from their log groups. The queue alarms use the metrics SQS keeps.
+
+A dead-letter alarm stays on until the `-dead` queue is empty. Look at its jobs, then purge it (here `plain-check-dead`):
+
+```sh
+url="$(aws sqs get-queue-url --queue-name peekaboo-plain-check-dead --query QueueUrl --output text)"
+aws sqs receive-message --queue-url "$url" --max-number-of-messages 10 --visibility-timeout 0
+aws sqs purge-queue --queue-url "$url"
+```
 
 ### Checks without AWS
 

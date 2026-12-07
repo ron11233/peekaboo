@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { printMetrics } from '../metrics.js';
 import type { AlertType } from './alert.entity.js';
 import { brokenEmail, type BrokenDetails } from './broken-email.js';
 import { changeEmail, type ChangeDetails } from './change-email.js';
@@ -24,6 +25,20 @@ export class AlertSenderService {
   async sendRound(stop: AbortSignal, retryDelaysSeconds: number[]): Promise<void> {
     const failed: string[] = [];
     while (!stop.aborted && (await this.sendNext(failed, retryDelaysSeconds)));
+  }
+
+  // Prints the age in seconds of the oldest Alert neither sent nor set aside, or 0 if there is none,
+  // for the unsent-Alert alarm. An error is logged and the line skipped.
+  async printOldestUnsent(): Promise<void> {
+    try {
+      const [{ seconds }] = await this.dataSource.query(
+        `SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0)::float AS seconds
+         FROM alerts WHERE sent_at IS NULL AND set_aside_at IS NULL`,
+      );
+      printMetrics({ OldestUnsentAlertSeconds: Math.round(seconds) }, 'Seconds');
+    } catch (error) {
+      this.logger.error(`Could not find the oldest unsent Alert: ${reason(error)}`);
+    }
   }
 
   // In one transaction: locks one due Alert that nobody else holds, sends it, and marks it sent or
@@ -77,6 +92,7 @@ export class AlertSenderService {
       // Only once committed.
       if (alert && setAside) {
         this.logger.error(`Alert ${alert.id} of Watch ${alert.watchId} is set aside and will not be sent again`);
+        printMetrics({ AlertsSetAside: 1 });
       }
     } catch (error) {
       if (!alert) throw error;

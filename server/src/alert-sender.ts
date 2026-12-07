@@ -21,7 +21,8 @@ const emailSender =
 })
 class AlertSenderModule {}
 
-// No HTTP server: a round of sending at startup, on each notification and on the backup timer.
+// No HTTP server: a round of sending at startup, on each notification and on the backup timer, each
+// followed by the age of the oldest unsent Alert for the operator alarms.
 const app = await NestFactory.createApplicationContext(AlertSenderModule);
 const logger = new Logger('AlertSender');
 const sender = app.get(AlertSenderService);
@@ -49,13 +50,17 @@ if (settings.paused) logger.warn('Alert sending is paused (ALERT_SENDING_PAUSED)
 while (!stopping.signal.aborted) {
   if (!pending) await new Promise<void>((resolve) => (resume = resolve));
   pending = false;
-  if (settings.paused) continue;
-  try {
-    await sender.sendRound(stopping.signal, settings.retryDelaysSeconds);
-  } catch (error) {
-    // For example the database is down. The next notification or the timer tries again.
-    logger.error(`Round failed: ${error instanceof Error ? error.stack : error}`);
+  if (!settings.paused) {
+    try {
+      await sender.sendRound(stopping.signal, settings.retryDelaysSeconds);
+    } catch (error) {
+      // For example the database is down. The next notification or the timer tries again.
+      logger.error(`Round failed: ${error instanceof Error ? error.stack : error}`);
+    }
   }
+  // After each round, and while paused too, so that the unsent-Alert alarm sees a value at least as
+  // often as the backup timer runs.
+  await sender.printOldestUnsent();
 }
 clearInterval(timer);
 await listening;

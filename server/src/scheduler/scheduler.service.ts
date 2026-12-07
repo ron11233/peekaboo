@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { printMetrics } from '../metrics.js';
 import { BrowserCheckQueue, PlainCheckQueue, type ScheduledCheckQueue } from '../scheduled-check/check-queues.js';
 import { CHECK_INTERVAL_MINUTES } from '../watches/check-interval.js';
 import type { ReadingMethod } from '../watches/watch.entity.js';
@@ -25,6 +26,13 @@ const batchDelete = (table: string, condition: string) =>
    DELETE FROM ${table} WHERE id IN (SELECT id FROM batch)`;
 const EXPIRED_PENDING_WATCHES = batchDelete('watches', `status = 'pending' AND created_at < now() - interval '24 hours'`);
 const OLD_CHECKS = batchDelete('checks', `created_at < now() - interval '7 days'`);
+
+// The Checks saved in the previous calendar minute (database time), for the rate alarms.
+const LAST_MINUTE_CHECKS = `SELECT count(*)::int AS checks,
+    count(*) FILTER (WHERE result = 'changed')::int AS changed,
+    count(*) FILTER (WHERE result = 'failed')::int AS failed
+  FROM checks
+  WHERE created_at >= date_trunc('minute', now()) - interval '1 minute' AND created_at < date_trunc('minute', now())`;
 
 interface DueWatch {
   id: string;
@@ -56,7 +64,8 @@ export class SchedulerService {
 
   // One run: claims the current calendar minute (database time) and sends a job for each due Active
   // Watch to the queue of its reading method, at most 60 per website, then deletes expired Pending
-  // Watches and old Checks. Only one run per minute proceeds. `stop` ends the run after the current
+  // Watches and old Checks. Only one run per minute proceeds, and prints the metrics of the operator
+  // alarms. `stop` ends the run after the current
   // batch of jobs, without the clean-up.
   async runOnce(stop?: AbortSignal): Promise<void> {
     // For an UPDATE, the postgres driver answers [rows, number of rows].
@@ -68,6 +77,9 @@ export class SchedulerService {
       this.logger.log('This minute is already claimed');
       return;
     }
+    // Only the run that claims the minute prints, so that two schedulers do not count twice.
+    printMetrics({ SchedulerRuns: 1 });
+    await this.printCheckCounts();
     // Watches whose job could not be sent, and methods whose queue is broken: they wait for the next
     // minute's run.
     const failed: string[] = [];
@@ -96,6 +108,17 @@ export class SchedulerService {
       cleanup = `, deleted ${pending} expired Pending Watch(es), ${checks} old Check(s)`;
     }
     this.logger.log(`Run done: ${sent} job(s) sent, ${failed.length} failed${cap}${cleanup}`);
+  }
+
+  // Prints how many Checks were saved in the previous minute, and how many of them found a Change or
+  // failed, 0 included. An error is logged and the line skipped.
+  private async printCheckCounts(): Promise<void> {
+    try {
+      const [{ checks, changed, failed }] = await this.dataSource.query(LAST_MINUTE_CHECKS);
+      printMetrics({ Checks: checks, ChecksChanged: changed, ChecksFailed: failed });
+    } catch (error) {
+      this.logger.error(`Could not count the Checks of the last minute: ${error instanceof Error ? error.message : error}`);
+    }
   }
 
   // Runs a delete statement batch by batch until a batch deletes less than a full batch, or the
