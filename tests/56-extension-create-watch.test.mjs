@@ -375,6 +375,7 @@ before(async () => {
   localServer = await serveLocal();
   localBase = `http://127.0.0.1:${localServer.address().port}`;
   await startFirstCheckStack();
+  await setPage('', { path: 'favicon.ico', contentType: 'image/x-icon' });
   ({ browser: shared, session } = await newBrowser());
 });
 beforeEach(async () => {
