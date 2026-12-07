@@ -196,6 +196,9 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - A configuration switch pauses sending: `ALERT_SENDING_PAUSED`, `true` or `false` (default), applied when the sender restarts. Unsent Alerts wait.
 - Page text is escaped.
 - The Alert of a Broken Watch says that the page could not be checked 5 times in a row and checking has stopped, gives the reason, the last value (the Baseline) and the page link, and says to create a new Watch. A Watch gets at most one.
+- Emails go out through Amazon SES, from a domain verified with DKIM, or to the fake inbox locally and in tests. The setting `EMAIL_SENDER` chooses: `fake-inbox` (default) or `ses`. The AWS SDK does not retry by itself; every SES error counts as one failed attempt.
+- Emails carry no unsubscribe link, because Alerts are transactional. A footer in both emails says how to stop them: delete the Watch in the extension (decision 4 of #30).
+- Bounces and complaints are not processed: SES's account-level suppression list handles them.
 
 ### Sign-in
 - Google sign-in, after which the service issues its own tokens.
@@ -247,7 +250,6 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 ### Undecided
 - How long a sign-in lasts.
 - Whether the MVP includes account deletion.
-- Whether emails carry an unsubscribe link.
 - Scale beyond 10,000 Watches.
 - AWS cost against the earlier budget of about $50 a month.
 
@@ -262,6 +264,7 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - If our own network is down, requests fail like unreachable pages and count against Watches.
 - An error of our own that lasts about 8 minutes sets jobs aside.
 - PostgreSQL is a single point of failure.
+- An Alert to an address on SES's suppression list counts as sent but never arrives.
 
 ### Build order
 Skeleton; core loop; extension; browser worker and email; failures and protection; AWS; load test. Nothing is deployed publicly before the protections are complete. SES needs a verified domain and approval to leave its sandbox. Docker Compose is not currently available on the development machine.

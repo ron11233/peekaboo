@@ -13,3 +13,8 @@ export function pageOf(pageAddress: string): { host: string; link: string } {
     link: clickable ? `<a href="${escapeHtml(url.href)}">${address}</a>` : address,
   };
 }
+
+// The last line of every email. Plain text with no link: Alerts are transactional, so there is no
+// unsubscribe link.
+export const footer = (host: string) =>
+  `You get this email because you created a Watch on ${host}. To stop these emails, delete the Watch in the Peekaboo extension.`;

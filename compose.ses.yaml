@@ -1,0 +1,14 @@
+# Switches the Alert sender to Amazon SES, for a send by hand (README, "Email (SES)"):
+#   docker compose -f compose.yaml -f compose.ses.yaml up -d --build alert-sender
+# Everything comes from your shell. Without SES_ENDPOINT the sender calls the real SES.
+services:
+  alert-sender:
+    environment:
+      EMAIL_SENDER: ses
+      SES_FROM_ADDRESS: ${SES_FROM_ADDRESS:?set SES_FROM_ADDRESS in your shell}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in your shell}
+      SES_ENDPOINT: ${SES_ENDPOINT:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID in your shell}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY in your shell}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      FAKE_INBOX_URL: !reset null

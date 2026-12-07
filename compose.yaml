@@ -47,12 +47,12 @@ services:
       timeout: 3s
       retries: 30
 
-  # The local queue (SQS). Without a valid LOCALSTACK_AUTH_TOKEN from your shell it exits
-  # with the reason, and the API does not start.
+  # The local queue (SQS) and email service (SES). Without a valid LOCALSTACK_AUTH_TOKEN from your
+  # shell it exits with the reason, and the API does not start.
   localstack:
     image: localstack/localstack:2026.11.1
     environment:
-      SERVICES: sqs
+      SERVICES: sqs,ses
       LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
     ports:
       - '127.0.0.1:4566:4566'
@@ -60,7 +60,7 @@ services:
     tmpfs:
       - /var/lib/localstack
     volumes:
-      # Creates the queues each time LocalStack is ready.
+      # Creates the queues and verifies the SES From address each time LocalStack is ready.
       - ./localstack/init/ready.d:/etc/localstack/init/ready.d:ro
     healthcheck:
       # Healthy only once the init scripts are done: the built-in check says healthy before.
@@ -197,8 +197,8 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Emails each unsent Alert. Same image as the API, no port. It has no real email service yet, so it
-  # refuses to start without the fake inbox.
+  # Emails each unsent Alert. Same image as the API, no port. Locally it sends to the fake inbox;
+  # compose.ses.yaml switches it to Amazon SES (EMAIL_SENDER=ses).
   alert-sender:
     build: ./server
     init: true

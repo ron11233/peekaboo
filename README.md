@@ -146,7 +146,7 @@ A job can arrive twice, late or out of order, and more than one scheduler can ru
 
 ## Alerts
 
-Each Change, and each Watch that becomes [Broken](#failures-and-broken-watches), produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. No real email is sent yet.
+Each Change, and each Watch that becomes [Broken](#failures-and-broken-watches), produces one email to the User's email address. Locally and in tests it goes to the fake inbox: open <http://localhost:8025> to read it. With `EMAIL_SENDER=ses` it goes out through [Amazon SES](#email-ses).
 
 - A check worker saves a row in `alerts` (Watch, type `change` or `broken`, the Change or none, created time, and the [state of sending](#retries)) in the same transaction as the Change or the Broken status, and notifies the Postgres channel `alerts`. A Change has at most one Alert, and a Watch at most one `broken` Alert. Changes recorded before Alerts existed get none. Deleting a Watch erases its Alerts.
 - The `alert-sender` (`npm run start:alert-sender`, entry point `server/src/alert-sender.ts`) is a container from the same image as the API, with no port. It sends due Alerts, oldest first, when it starts, on each notification and on a backup timer. In one transaction it locks the oldest due Alert that nobody else holds, sends it, sets `sent_at` or records the failed attempt, and commits, so several senders can run.
@@ -157,16 +157,22 @@ Each Change, and each Watch that becomes [Broken](#failures-and-broken-watches),
 - The email of a Change has the subject `Peekaboo: a change on <host name>`, and an HTML and a plain-text copy with the old value, the new value and the page address.
 - The email of a Broken Watch has the subject `Peekaboo: a Watch on <host name> has stopped`. It says that the page could not be checked 5 times in a row and checking has stopped, gives the reason, the last value (the Baseline) and the page address, and says to create a new Watch.
 - In both emails, page text and the address are escaped in the HTML, and only an `http` or `https` address is a link.
+- Both emails end with the footer "You get this email because you created a Watch on <host name>. To stop these emails, delete the Watch in the Peekaboo extension." It has no link: Alerts are transactional, so there is no unsubscribe link.
 - See the log with `docker compose logs alert-sender`. A changed file in `server/src` restarts it.
 
 Settings of the sender:
 
-- `FAKE_INBOX_URL`: the fake inbox, an `http` or `https` address. `compose.yaml` sets `http://fake-inbox:8025`. The sender refuses to start without it, and also when `NODE_ENV` is `production`.
+- `EMAIL_SENDER`: `fake-inbox` or `ses`, `fake-inbox` if unset. `compose.yaml` does not set it. A deployment must set `ses`.
+- `FAKE_INBOX_URL`: with `fake-inbox` only, the fake inbox, an `http` or `https` address. `compose.yaml` sets `http://fake-inbox:8025`. The fake inbox sender refuses to start without it, and also when `NODE_ENV` is `production`. With `ses` it is ignored.
+- `SES_FROM_ADDRESS`: with `ses` only, and then required. The From of the emails, `alerts@your-domain` or `Peekaboo <alerts@your-domain>`, at an identity verified in SES.
+- `AWS_REGION`: with `ses` only, and then required. The SES region, such as `eu-west-1`.
+- `SES_ENDPOINT`: with `ses` only, optional. An `http` or `https` address that replaces SES's own, as LocalStack's `http://localstack:4566` in tests. Unset or empty, the sender calls the real SES.
+- AWS credentials, with `ses`: from the AWS SDK's usual sources, such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` or the task role on ECS.
 - `ALERT_BACKUP_INTERVAL_SECONDS`: the backup timer, whole seconds from 1 to 86400, 30 if unset. `compose.yaml` does not set it.
 - `ALERT_RETRY_DELAYS_SECONDS`: the [waits after a failed send](#retries), exactly four whole numbers from 0 to 86400 separated by commas, `60,600,3600,21600` if unset. `compose.yaml` does not set it.
 - `ALERT_SENDING_PAUSED`: `true` or `false`, `false` if unset. [Pauses sending](#pause-sending). `compose.yaml` takes it from your shell or the `.env` file.
 
-The sender refuses to start if one of these is invalid, an empty value included.
+The sender refuses to start if one of these is invalid, an empty value included. The error names the setting, never its value. At startup it logs which sender it uses, and the SES region.
 
 ### Retries
 
@@ -227,6 +233,94 @@ The fake inbox (`fake-inbox/server.mjs`) keeps the emails in memory, so a restar
 ```sh
 curl -X PUT http://localhost:8025/behaviour -H 'content-type: application/json' -d '{"mode":"fail"}'
 ```
+
+## Email (SES)
+
+With `EMAIL_SENDER=ses` the sender calls the SES API `SendEmail` (`@aws-sdk/client-ses`, `server/src/alerts/ses-email-sender.ts`) with the subject, the HTML and the plain text, From `SES_FROM_ADDRESS` and To the User's address. The AWS SDK does not retry by itself and the call is given up after 5 seconds; any error (throttling, a rejected address, a timeout) counts as one failed attempt and follows the [retries](#retries). SES accepting an email is all the sender sees: there is no bounce or complaint processing.
+
+Locally, LocalStack runs SES too. The script `localstack/init/ready.d/ses-identity.sh` verifies the test From address `alerts@peekaboo.test` in `us-east-1`. LocalStack keeps the emails instead of sending them: read them at <http://localhost:4566/_aws/ses>, and forget them with `curl -X DELETE http://localhost:4566/_aws/ses`. To send through it, recreate the sender with:
+
+```sh
+SES_FROM_ADDRESS='Peekaboo <alerts@peekaboo.test>' SES_ENDPOINT=http://localstack:4566 \
+  AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+  docker compose -f compose.yaml -f compose.ses.yaml up -d --build --no-deps alert-sender
+```
+
+`compose.ses.yaml` sets `EMAIL_SENDER=ses`, takes the other settings from your shell, and removes `FAKE_INBOX_URL`. Recreate the sender without it to go back to the fake inbox.
+
+### Set up the domain
+
+Done by hand in the AWS console, outside the temporary environment, once. Emails are sent from a domain you own.
+
+1. In SES, in the region you will send from, open **Configuration > Identities > Create identity**, choose **Domain**, and enter the domain.
+2. Keep **Easy DKIM** with RSA 2048 bits. SES shows three CNAME records: add them at your DNS provider. The identity becomes **Verified** once SES sees them, usually within an hour.
+3. Optional: under **Custom MAIL FROM domain**, set a subdomain such as `mail.your-domain`, and add the MX and SPF (TXT) records SES shows. Without it the envelope sender is an `amazonses.com` address.
+4. Add a DMARC record at `_dmarc.your-domain`, for example `v=DMARC1; p=none;`.
+
+### Leave the sandbox
+
+A new SES account is in the sandbox: it sends only to verified addresses, 200 emails a day. To send to Users, open **Account dashboard > Request production access** and say:
+
+- **Mail type:** transactional.
+- **Use case:** a User creates a Watch on a web page and gets an email when the watched value changes, or when the page can no longer be checked. Only the address of the User's own Google sign-in gets emails.
+- **Opt-out:** each email says how to stop: delete the Watch in the Peekaboo extension. There is no marketing mail.
+- **Bounces and complaints:** handled by SES's account-level suppression list, on for bounces and complaints.
+
+### Suppression list
+
+SES does not send to an address on the account-level suppression list. The sender is told the email was accepted, so such an Alert counts as sent but never arrives. Check that the list is on, for bounces and complaints, and what it holds:
+
+```sh
+aws sesv2 get-account --region REGION --query SuppressionAttributes
+aws sesv2 list-suppressed-destinations --region REGION
+```
+
+To turn it on: `aws sesv2 put-account-suppression-attributes --region REGION --suppressed-reasons BOUNCE COMPLAINT`.
+
+### Send a real email by hand
+
+Once the domain is verified, send one Alert to your own inbox through real SES. In the sandbox, verify your own address first (**Identities > Create identity > Email address**).
+
+1. Start the stack with the sender on SES. Credentials come from your shell; use a user or role allowed `ses:SendEmail`:
+
+   ```sh
+   export SES_FROM_ADDRESS='Peekaboo <alerts@your-domain>' AWS_REGION=your-region
+   export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...   # and AWS_SESSION_TOKEN if you have one
+   docker compose -f compose.yaml -f compose.ses.yaml up -d --build alert-sender
+   ```
+
+2. Create a test User with your email, a Watch, a Change and its Alert. Put your address in place of `you@example.com`:
+
+   ```sh
+   docker compose exec db psql -U peekaboo -d peekaboo -c "
+   with u as (insert into users (google_subject, email) values ('manual-ses-test-' || gen_random_uuid(), 'you@example.com') returning id),
+   w as (insert into watches (user_id, page_address, website, selector, alternative_selectors, status, observed_value, baseline, confirmed_at)
+     select id, 'https://example.com/', 'example.com', 'h1', '{}', 'active', 'new value', 'new value', now() from u returning id),
+   c as (insert into changes (watch_id, old_value, new_value) select id, 'old value', 'new value' from w returning id, watch_id),
+   a as (insert into alerts (watch_id, type, change_id) select watch_id, 'change', id from c returning id)
+   select pg_notify('alerts', ''), id from a"
+   ```
+
+3. Check `docker compose logs alert-sender` and your inbox. The email is `Peekaboo: a change on example.com`.
+4. Comment the result on issue #30. Then delete the test User's Watch, which erases its Change and Alert, and the User:
+
+   ```sh
+   docker compose exec db psql -U peekaboo -d peekaboo -c "delete from watches where user_id in (select id from users where google_subject like 'manual-ses-test-%'); delete from users where google_subject like 'manual-ses-test-%'"
+   ```
+
+5. Recreate the sender without `compose.ses.yaml` to go back to the fake inbox: `docker compose up -d --build --no-deps alert-sender`.
+
+### Status
+
+Updated by hand after each check. It holds no AWS account ID or support case number.
+
+| | |
+|---|---|
+| Domain | not yet set up |
+| Region | not yet set up |
+| DKIM | not yet set up |
+| Sandbox | not yet set up: production access not requested |
+| Checked | 2026-12-07 |
 
 ## Sign-in
 

@@ -1,7 +1,4 @@
-import { EmailSender, type Email } from './email-sender.js';
-
-// A hung inbox must not hold the sender's transaction open: the database ends it after 30 seconds.
-const SEND_TIMEOUT_MS = 5000;
+import { EmailSender, SEND_TIMEOUT_MS, type Email } from './email-sender.js';
 
 // For tests and local development only: posts each email to the fake inbox.
 export class FakeInboxEmailSender extends EmailSender {

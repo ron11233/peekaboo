@@ -1,4 +1,4 @@
-import { escapeHtml, pageOf } from './email-page.js';
+import { escapeHtml, footer, pageOf } from './email-page.js';
 import type { Email } from './email-sender.js';
 
 export interface ChangeDetails {
@@ -23,6 +23,7 @@ export function changeEmail({ to, pageAddress, oldValue, newValue }: ChangeDetai
 <p><strong>New value:</strong></p>
 <p>${escapeHtml(newValue)}</p>
 <p><strong>Page:</strong> ${link}</p>
+<p>${escapeHtml(footer(host))}</p>
 </body>
 </html>
 `,
@@ -36,6 +37,8 @@ ${newValue}
 
 Page:
 ${pageAddress}
+
+${footer(host)}
 `,
   };
 }
