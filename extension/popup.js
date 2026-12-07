@@ -3,6 +3,7 @@
 const MESSAGES = {
   ended: 'Your sign-in has ended, please sign in again',
   unreachable: "Can't reach Peekaboo, try again",
+  cantPick: "Peekaboo can't pick on this page",
 };
 // The reason sentences of the Broken email (server/src/alerts/broken-email.ts): keep them the same.
 const REASONS = {
@@ -20,6 +21,7 @@ const ADVICE = 'Create a new Watch to keep watching.';
 const signedIn = document.getElementById('signed-in');
 const message = document.getElementById('message');
 const button = document.getElementById('sign-in');
+const pick = document.getElementById('pick');
 const list = document.getElementById('watches');
 // Only in the page while it is shown.
 const noWatches = document.createElement('p');
@@ -36,6 +38,7 @@ function show(state) {
   message.textContent = MESSAGES[state.problem] ?? '';
   message.hidden = !state.problem;
   button.hidden = Boolean(email);
+  pick.hidden = !email;
   if (!email) showWatches(null);
 }
 
@@ -156,6 +159,18 @@ button.addEventListener('click', async () => {
   } finally {
     button.disabled = false;
   }
+});
+
+// Picking happens in the page: the popup closes once it has started.
+pick.addEventListener('click', async () => {
+  pick.disabled = true;
+  const answer = await chrome.runtime.sendMessage({ type: 'startPicking' });
+  if (answer.ok) {
+    window.close();
+    return;
+  }
+  pick.disabled = false;
+  showProblem(answer.problem);
 });
 
 await start(await chrome.runtime.sendMessage({ type: 'status' }));

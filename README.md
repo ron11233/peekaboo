@@ -342,7 +342,7 @@ The schema changes only through migrations. To make one:
 
 ## Extension
 
-The browser extension lives in `extension/`, as plain ES modules with no build step (Manifest V3). It holds sign-in with Google, the list of your Watches and the selector builder.
+The browser extension lives in `extension/`, as plain ES modules with no build step (Manifest V3). It holds sign-in with Google, the list of your Watches, element picking and the selector builder.
 
 ### Load it
 
@@ -385,6 +385,19 @@ Once signed in, the popup lists your Watches, newest first, each time it opens: 
 
 ```sh
 node --test tests/54-extension-watches.test.mjs
+```
+
+### Picking an element
+
+Once signed in, **Pick an element** (above the Watch list) closes the popup and starts picking on the current tab: the element under the pointer is outlined, and clicking it picks it without the page seeing the click. A bar at the bottom shows `Picked: “<text>”` with **Pick again** and **Cancel**. Elements with no text (photos, iframes), inside a shadow root, or with over 2,000 characters are refused, and picking goes on. **Esc**, **Cancel**, or leaving or reloading the page ends it and keeps nothing. On pages Chrome keeps extensions out of (`chrome://`, the Web Store), the popup says "Peekaboo can't pick on this page".
+
+- The background service worker injects `extension/picker.js` (`chrome.scripting`, with the `activeTab` permission), which loads `selector.js` as a web-accessible resource. The picker's cover, outline and bar live in a shadow root, so the page's styles don't reach them. The cover stops pointer events before they reach the page's own elements and bubbling listeners; listeners the page added earlier on `window` in the capture phase still see them, aimed at the picker's host element (a known limitation).
+- The background keeps each tab's pick in `chrome.storage.session` under `pick:<tabId>`, as `{ pageAddress, selector, alternatives, text }` (`pageAddress` without the `#…` part), and removes it when picking ends (Esc, Cancel, leaving or reloading the page), on **Pick again**, or when the tab closes. A page that changes its own address (`history.pushState`, the `#…` part, or Back between addresses of the same page) keeps the pick and the bar; `pageAddress` is the address at the click. A page change is noticed by the picker itself (`pagehide`), so if a page crashes, its pick stays until the tab closes or the next pick. `{ type: 'getPick', tabId }` reads it. Nothing is sent to the API yet.
+
+Its tests load a copy of the extension whose manifest also has `<all_urls>` host access, since a test cannot click the toolbar icon that grants `activeTab`:
+
+```sh
+node --test tests/55-extension-picking.test.mjs
 ```
 
 ### Selector builder
