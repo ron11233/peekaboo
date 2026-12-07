@@ -2,7 +2,7 @@
 // User clicks "Pick an element". A transparent cover catches the mouse, so the page never gets
 // the pointer events or the click; the element underneath is found with elementsFromPoint. The
 // cover, outline and bar live in a shadow root, so the page's styles cannot change them. It tells
-// the background { type: 'picked', selector, alternatives, text } or { type: 'cancelPicking' }.
+// the background { type: 'picked', selector, alternatives, text, address } or { type: 'cancelPicking' }.
 // Page text is only ever set as text (textContent), and never logged.
 (() => {
   // Already picking in this page: carry on.
@@ -129,7 +129,7 @@
     target = element;
     draw();
     showPicked(text);
-    await tell({ type: 'picked', ...selectors, text });
+    await tell({ type: 'picked', ...selectors, text, address: location.href });
   }
 
   function pickAgain() {
@@ -153,8 +153,6 @@
     window.removeEventListener('resize', draw);
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('pagehide', end);
-    window.removeEventListener('hashchange', end);
-    window.removeEventListener('popstate', end);
     delete globalThis.peekabooPicking;
     tell({ type: 'cancelPicking' });
   }
@@ -173,10 +171,9 @@
   window.addEventListener('scroll', draw, { capture: true, passive: true });
   window.addEventListener('resize', draw);
   window.addEventListener('keydown', onKey, true);
-  // Leaving the page, or moving within it, ends picking.
+  // Only leaving or reloading the page ends picking: the page changing its own address (pushState,
+  // #…, Back within the page) keeps it.
   window.addEventListener('pagehide', end);
-  window.addEventListener('hashchange', end);
-  window.addEventListener('popstate', end);
 
   showPicking();
   document.documentElement.append(host);

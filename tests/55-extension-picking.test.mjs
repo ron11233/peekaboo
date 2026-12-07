@@ -656,3 +656,55 @@ test('[R7] a page changing its own address (pushState, replaceState) keeps the p
   assert.deepEqual(shared.errors, []);
   await shop.close();
 });
+
+// Added in round 3 (after the freeze): only a real page change or reload ends picking, and
+// pageAddress is the tab's address at the click.
+test('[R7] changing the #… part of the address or going Back within the page keeps the pick and the bar', async () => {
+  const shop = await newShop(shared);
+  const tabId = await tabIdOf(shared, shop);
+  await startPicking(shared, shop);
+  await clickOn(shop, '.price');
+  await message(shop, 'Picked: “£19.99”');
+  const pick = await storedPick(shared, tabId);
+  assert.ok(pick, 'no pick was stored');
+
+  const kept = async (how) => {
+    await sleep(1000);
+    assert.deepEqual(await storedPick(shared, tabId), pick, `${how}: the stored pick changed`);
+    const state = await picker(shop);
+    assert.equal(state.hosts, 1, `${how}: the picker was removed`);
+    assert.equal(state.message, 'Picked: “£19.99”', `${how}: the bar changed`);
+  };
+  await shop.evaluate(() => { location.hash = 'details'; });
+  await shop.waitForURL(`${base}/shop#details`, WAIT);
+  await kept('a #… change');
+  await shop.evaluate(() => history.pushState({}, '', '/shop?step=2'));
+  await shop.evaluate(() => history.back());
+  await shop.waitForURL(`${base}/shop#details`, WAIT);
+  await kept('Back within the page');
+
+  // A real page change still ends picking.
+  await shop.goto(`${base}/elsewhere`);
+  await noStoredPick(shared, tabId, 'after leaving the page');
+  assert.deepEqual(shared.errors, []);
+  await shop.close();
+});
+
+test('[R5] pageAddress is the tab\'s address at the click, after the page changed its own address', async () => {
+  const shop = await newShop(shared);
+  const tabId = await tabIdOf(shared, shop);
+  await startPicking(shared, shop);
+  await shop.evaluate(() => history.pushState({}, '', '/shop?x=1#frag'));
+  await clickOn(shop, '.price');
+  await message(shop, 'Picked: “£19.99”');
+  assert.equal((await storedPick(shared, tabId))?.pageAddress, `${base}/shop?x=1`);
+
+  await shop.evaluate(() => history.pushState({}, '', '/p2'));
+  await shop.getByRole('button', { name: 'Pick again' }).click(WAIT);
+  await message(shop, PROMPT);
+  await clickOn(shop, '.price');
+  await message(shop, 'Picked: “£19.99”');
+  assert.equal((await storedPick(shared, tabId))?.pageAddress, `${base}/p2`);
+  assert.deepEqual(shared.errors, []);
+  await shop.close();
+});

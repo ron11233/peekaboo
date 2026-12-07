@@ -7,10 +7,11 @@
 // - { type: 'startPicking' }: injects the picker (picker.js) into the active tab of the last
 //   focused normal window, and gets { ok: true }, or { problem: 'cantPick' } where Chrome refuses.
 // - { type: 'getPick', tabId }, and gets { pick }: the tab's pick, or null.
-// The picker, in the page, sends { type: 'picked', selector, alternatives, text } and
+// The picker, in the page, sends { type: 'picked', selector, alternatives, text, address } and
 // { type: 'cancelPicking' }. A tab's pick is kept in chrome.storage.session, under pick:<tabId>, as
 // { pageAddress, selector, alternatives, text }, until picking ends (Esc, Cancel, leaving or reloading
-// the page), the User picks again, or the tab closes. A page changing its own address keeps it.
+// the page), the User picks again, or the tab closes. A page changing its own address (pushState,
+// #…, Back within the page) keeps it.
 import {
   SignInEnded, SignInRefused, Unreachable, apiFetch, signIn, storedSignIn, validSignIn,
 } from './auth.js';
@@ -71,9 +72,11 @@ async function startPicking() {
 }
 
 // Only the picker, running in a tab, sends these.
-async function picked({ selector, alternatives, text }, sender) {
+// `address` is the page's address at the click: sender.url keeps the address the page loaded with,
+// not one it set itself (pushState).
+async function picked({ selector, alternatives, text, address: clicked }, sender) {
   if (!sender.tab) return { ok: false };
-  const address = new URL(sender.url);
+  const address = new URL(clicked ?? sender.url);
   address.hash = '';
   const pick = {
     pageAddress: address.href,
