@@ -30,25 +30,27 @@ echo "AWS account: $account (profile: ${AWS_PROFILE:-default})"
 tf() { terraform -chdir="$here/env" "$@"; }
 tf init -input=false -backend-config="$here/backend.hcl"
 
-# The operator's Google client ID and SES From address. Without the file, Terraform takes
-# TF_VAR_google_client_id and TF_VAR_ses_from_address.
+# The operator's Google client ID, SES From address and alarm email. Without the file, Terraform takes
+# TF_VAR_google_client_id, TF_VAR_ses_from_address and TF_VAR_alarm_email.
 vars=()
 if [ -f "$here/env.auto.tfvars" ]; then
   vars=(-var-file="$here/env.auto.tfvars")
 fi
 
 if [ "$command" = down ]; then
-  # destroy needs a value for every variable; the image tag and the From address make no difference
+  # destroy needs a value for every variable; the image tag and the two addresses make no difference
   # to it.
-  tf destroy ${vars[@]+"${vars[@]}"} -var api_image_tag=none -var ses_from_address=none@example.com
+  tf destroy ${vars[@]+"${vars[@]}"} -var api_image_tag=none -var ses_from_address=none@example.com \
+    -var alarm_email=none@example.com
   exit 0
 fi
 
 if [ ${#vars[@]} -eq 0 ] && [ -z "${TF_VAR_google_client_id:-}" ]; then
-  echo "infra/env.auto.tfvars is missing. Create it with the Google client ID of the extension and the" >&2
-  echo "From address of Alert emails, at your SES domain:" >&2
+  echo "infra/env.auto.tfvars is missing. Create it with the Google client ID of the extension, the" >&2
+  echo "From address of Alert emails, at your SES domain, and your email address for the alarms:" >&2
   echo "  echo 'google_client_id = \"YOUR_CLIENT_ID.apps.googleusercontent.com\"' > infra/env.auto.tfvars" >&2
   echo "  echo 'ses_from_address = \"alerts@YOUR_DOMAIN\"' >> infra/env.auto.tfvars" >&2
+  echo "  echo 'alarm_email = \"YOU@EXAMPLE.COM\"' >> infra/env.auto.tfvars" >&2
   exit 1
 fi
 
@@ -60,8 +62,8 @@ if [ -n "$(git -C "$repo" status --porcelain)" ]; then
 fi
 tag="$(git -C "$repo" rev-parse HEAD)"
 
-# 1. Everything, with no task yet. -input=false refuses a missing variable, such as ses_from_address,
-# before anything changes, rather than asking for it; Terraform still asks for "yes".
+# 1. Everything, with no task yet and the alarms quiet. -input=false refuses a missing variable, such
+# as alarm_email, before anything changes, rather than asking for it; Terraform still asks for "yes".
 tf apply -input=false ${vars[@]+"${vars[@]}"} -var api_image_tag="$tag" -var api_desired_count=0 -var services_desired_count=0
 
 # 2. The images, for the ARM64 tasks. The worker's repository, peekaboo-worker, is in the same

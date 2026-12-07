@@ -211,7 +211,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - The three workers that open pages are in their own "worker" security group: no inbound rule, and outbound only to addresses outside `10.0.0.0/8` and to the database on port 5432. This is a second layer behind the address checks in the code. The scheduler and the Alert sender share the API's "app" group.
 - Workers scale on queue backlog.
 - GitHub Actions runs tests on pull requests that change more than text, and on request. Deployment is manual.
-- CloudWatch alarms, with proposed thresholds: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes.
+- CloudWatch alarms, created by Terraform, email the operator through one SNS topic when they go off and when they clear: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes, or set aside; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes when there were at least 20 Checks. The scheduler and the Alert sender publish their metrics as CloudWatch embedded metric format (EMF) lines in their logs.
 
 ## Testing Decisions
 
