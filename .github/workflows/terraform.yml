@@ -1,0 +1,44 @@
+name: Terraform
+
+# Checks the Terraform in infra/ and infra/env.sh on pull requests that change infra/.
+# Uses mock providers only: no AWS credentials, nothing is created.
+on:
+  pull_request:
+    paths: ['infra/**', '.github/workflows/terraform.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '~1.17'
+          terraform_wrapper: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: terraform fmt -check -recursive infra
+      - name: Validate and test infra/bootstrap
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
+      - name: Validate and test infra/env
+        working-directory: infra/env
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
+      - name: Test env.sh and the ignore rules
+        run: node --test infra/tests/*.test.mjs
