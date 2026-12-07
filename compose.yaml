@@ -29,6 +29,11 @@ x-plain-check-settings: &plain-check-settings
 x-browser-check-settings: &browser-check-settings
   BROWSER_CHECK_QUEUE_URL: http://localstack:4566/000000000000/browser-check
 
+# The development stage of server/Dockerfile. Its production stage is the image that runs on ECS.
+x-server-build: &server-build
+  context: ./server
+  target: dev
+
 services:
   db:
     image: postgres:18
@@ -77,7 +82,7 @@ services:
 
   # Applies new migrations, then exits.
   migrate:
-    build: ./server
+    build: *server-build
     command: ['npm', 'run', 'migration:run']
     environment: *database-settings
     depends_on:
@@ -85,7 +90,7 @@ services:
         condition: service_healthy
 
   api:
-    build: ./server
+    build: *server-build
     init: true
     environment:
       <<: [*database-settings, *queue-settings]
@@ -135,7 +140,7 @@ services:
   # Every minute, sends a job for each due Active Watch. Same image as the API, no port. Run one
   # scheduler run on demand with `docker compose run --rm scheduler npm run scheduler:once`.
   scheduler:
-    build: ./server
+    build: *server-build
     init: true
     command: ['npm', 'run', 'start:scheduler']
     environment:
@@ -156,7 +161,7 @@ services:
   # Takes plain-check jobs from the queue and records a Check for each. Same image as the API, no
   # port.
   check-worker:
-    build: ./server
+    build: *server-build
     init: true
     command: ['npm', 'run', 'start:check-worker']
     environment:
@@ -200,7 +205,7 @@ services:
   # Emails each unsent Alert. Same image as the API, no port. Locally it sends to the fake inbox;
   # compose.ses.yaml switches it to Amazon SES (EMAIL_SENDER=ses).
   alert-sender:
-    build: ./server
+    build: *server-build
     init: true
     command: ['npm', 'run', 'start:alert-sender']
     environment:

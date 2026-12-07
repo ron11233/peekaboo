@@ -6,3 +6,6 @@ dist/
 *.tfstate
 *.tfstate.*
 infra/backend.hcl
+
+# The operator's Google client ID for infra/env (README, "Cloud environment").
+infra/env.auto.tfvars

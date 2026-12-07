@@ -33,3 +33,37 @@ output "db_master_user_secret_arn" {
   description = "The Secrets Manager secret that holds the master user name and password"
   value       = one(aws_db_instance.db.master_user_secret[*].secret_arn)
 }
+
+# For infra/env.sh up (#32).
+
+output "api_url" {
+  description = "The HTTPS address of the API"
+  value       = aws_apigatewayv2_api.api.api_endpoint
+}
+
+output "ecr_repository_url" {
+  value = aws_ecr_repository.api.repository_url
+}
+
+output "ecs_cluster_name" {
+  value = aws_ecs_cluster.main.name
+}
+
+output "migrate_task_definition" {
+  description = "The family of the migrate task, which env.sh runs"
+  value       = aws_ecs_task_definition.migrate.family
+}
+
+output "migrate_subnet_ids" {
+  description = "The subnets of the migrate task, separated by commas"
+  value       = join(",", aws_subnet.public[*].id)
+}
+
+output "migrate_security_group_id" {
+  value = aws_security_group.app.id
+}
+
+output "log_group_name" {
+  description = "The log group of the API and migrate tasks"
+  value       = aws_cloudwatch_log_group.api.name
+}
