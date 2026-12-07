@@ -628,3 +628,31 @@ test('[R10] on a page Chrome does not let the picker run, the popup says so', as
   await popup.close();
   await tab.close();
 });
+
+// Added in round 2 (after the freeze): the page changing its own address keeps the pick.
+test('[R7] a page changing its own address (pushState, replaceState) keeps the pick and the bar; reloading still clears both', async () => {
+  const shop = await newShop(shared);
+  const tabId = await tabIdOf(shared, shop);
+  await startPicking(shared, shop);
+  await clickOn(shop, '.price');
+  await message(shop, 'Picked: “£19.99”');
+  const pick = await storedPick(shared, tabId);
+  assert.equal(pick?.pageAddress, `${base}/shop`);
+
+  for (const how of ['pushState', 'replaceState']) {
+    await shop.evaluate((how) => history[how]({}, '', `/shop?variant=${how}`), how);
+    await sleep(1000);
+    assert.equal(shop.url(), `${base}/shop?variant=${how}`);
+    assert.deepEqual(await storedPick(shared, tabId), pick, `${how}: the stored pick changed`);
+    const state = await picker(shop);
+    assert.equal(state.hosts, 1, `${how}: the picker was removed`);
+    assert.equal(state.message, 'Picked: “£19.99”', `${how}: the bar changed`);
+    await outlined(shop, '.price');
+  }
+
+  await shop.reload();
+  await waitFor('the picker to be removed after reloading', async () => (await picker(shop)).hosts === 0, 10_000);
+  await noStoredPick(shared, tabId, 'after reloading');
+  assert.deepEqual(shared.errors, []);
+  await shop.close();
+});

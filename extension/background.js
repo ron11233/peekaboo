@@ -9,8 +9,8 @@
 // - { type: 'getPick', tabId }, and gets { pick }: the tab's pick, or null.
 // The picker, in the page, sends { type: 'picked', selector, alternatives, text } and
 // { type: 'cancelPicking' }. A tab's pick is kept in chrome.storage.session, under pick:<tabId>, as
-// { pageAddress, selector, alternatives, text }, until picking is cancelled or the User picks again, or
-// the tab loads a page or closes.
+// { pageAddress, selector, alternatives, text }, until picking ends (Esc, Cancel, leaving or reloading
+// the page), the User picks again, or the tab closes. A page changing its own address keeps it.
 import {
   SignInEnded, SignInRefused, Unreachable, apiFetch, signIn, storedSignIn, validSignIn,
 } from './auth.js';
@@ -97,10 +97,9 @@ async function getPick({ tabId }) {
   return { pick: (await chrome.storage.session.get(key))[key] ?? null };
 }
 
-// Loading a page (leaving or reloading) or closing the tab ends its picking.
-chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (change.status === 'loading') forget(tabId);
-});
+// Leaving or reloading the page is handled by the picker (pagehide sends cancelPicking). Tab
+// updates are not used: Chrome reports a page changing its own address (pushState) as 'loading'
+// too, and that keeps the pick.
 chrome.tabs.onRemoved.addListener(forget);
 
 const actions = {
