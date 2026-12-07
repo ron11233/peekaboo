@@ -1,0 +1,11 @@
+# Ticket #33: builds the two workers with a browser from the production stage of
+# server/Dockerfile.worker, the image that runs on ECS, with the commands that ECS gives them.
+services:
+  worker:
+    build:
+      target: production
+    command: ['node', 'dist/worker.js']
+  browser-check-worker:
+    build:
+      target: production
+    command: ['node', 'dist/browser-check-worker.js']
