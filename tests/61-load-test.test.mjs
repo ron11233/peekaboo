@@ -324,3 +324,141 @@ test('[R4][R5][R10] with its defaults the seed replaces the small run with 10,00
   assert.notEqual(empty.code, 0, 'the report succeeded with no Checks since the new seed');
   assert.match(empty.output, /no Checks in the window/i);
 });
+
+// Ticket #37: the seed and the report on AWS -------------------------------------------------------
+//
+// #37 R5 the seed's LOAD_SHOP_DOMAIN (default load-shop) names the hosts shop-<kkk>.<domain>, also in
+//        its check that the load shop answers; LOAD_TEST_EMAIL (default load-{n}@load-test.invalid)
+//        gives each User's email, {n} being its 4-digit number. A bad value of either is refused and
+//        nothing is written. The defaults are checked by the tests above.
+// #37 R6 the report's --judge-from <time> judges the Checks saved from that time to now: Checks per
+//        second at least 10.5, p95 delay at most 90 s, and at most 1% of the load-test Watches still
+//        overdue. It prints `Database verdict: PASS` (or FAIL), and its JSON has
+//        judgement: { from, checks, checksPerSecond, p95DelaySeconds, overduePercent, rateOk, delayOk,
+//        overdueOk, pass, thresholds: { minChecksPerSecond, maxP95DelaySeconds, maxOverduePercent } },
+//        or null without the option. A bad time is refused.
+
+const DOMAIN_OVERLAY = path('tests', 'compose.load-shop-domain.yaml');
+const ofLoadTestWatches = `from watches w join users u on u.id = w.user_id where u.google_subject like 'load-test-%'`;
+
+async function loadShopIp() {
+  const { stdout } = await ltOk(['ps', '-q', 'load-shop']);
+  const { stdout: ip } = await runOk('docker', ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', stdout.trim()]);
+  assert.match(ip.trim(), /^\d+\.\d+\.\d+\.\d+$/, `the load shop's address: ${ip}`);
+  return ip.trim();
+}
+
+const snapshot = async () => [await loadTestUsers(), await count(`select count(*) from watches`)];
+
+test('[#37 R5] the seed refuses a bad LOAD_SHOP_DOMAIN or LOAD_TEST_EMAIL, and a domain where the shop does not answer, naming it, and writes nothing', async () => {
+  const before = await snapshot();
+
+  const badDomain = await seed({ LOAD_TEST_SEED: 'yes', WATCH_COUNT: 20, LOAD_SHOP_DOMAIN: 'bad_domain..test' });
+  assert.notEqual(badDomain.code, 0, 'the seed ran with a bad LOAD_SHOP_DOMAIN');
+  assert.match(badDomain.output, /LOAD_SHOP_DOMAIN/);
+
+  const badEmail = await seed({ LOAD_TEST_SEED: 'yes', WATCH_COUNT: 20, LOAD_TEST_EMAIL: 'everyone@example.test' });
+  assert.notEqual(badEmail.code, 0, 'the seed ran with a LOAD_TEST_EMAIL without {n}');
+  assert.match(badEmail.output, /LOAD_TEST_EMAIL/);
+
+  const nowhere = await seed({ LOAD_TEST_SEED: 'yes', WATCH_COUNT: 20, LOAD_SHOP_DOMAIN: 'nowhere.test' });
+  assert.notEqual(nowhere.code, 0, 'the seed ran with a domain where the load shop does not answer');
+  assert.match(nowhere.output, /shop-001\.nowhere\.test/, `the message does not name the address:\n${nowhere.output.slice(-1500)}`);
+
+  assert.deepEqual(await snapshot(), before, 'a refused seed changed the Users or Watches');
+});
+
+test('[#37 R5] with LOAD_SHOP_DOMAIN and LOAD_TEST_EMAIL the seed writes the Watches on shop-<kkk>.<domain> and the Users with that email', async () => {
+  const result = await compose(
+    ['run', '--rm', '--no-deps', '-e', 'LOAD_TEST_SEED=yes', '-e', 'WATCH_COUNT=40', '-e', 'HOST_COUNT=2', '-e', 'DUE_SPREAD_MINUTES=0',
+      '-e', 'LOAD_SHOP_DOMAIN=shop.test', '-e', 'LOAD_TEST_EMAIL=success+{n}@simulator.amazonses.com', 'api', 'node', 'dist/load-test-seed.js'],
+    { files: [...FILES, DOMAIN_OVERLAY], env: { ...ENV, LOAD_SHOP_IP: await loadShopIp() }, timeout: 300_000 },
+  );
+  assert.equal(result.code, 0, `the seed failed:\n${result.output.slice(-3000)}`);
+
+  assert.deepEqual(await sql(`select google_subject || ' ' || email from users where google_subject like 'load-test-%' order by 1`),
+    ['load-test-0001 success+0001@simulator.amazonses.com', 'load-test-0002 success+0002@simulator.amazonses.com']);
+  assert.deepEqual(await sql(`select w.website || '|' || count(*) ${ofLoadTestWatches} group by w.website order by w.website`),
+    ['shop-001.shop.test|20', 'shop-002.shop.test|20']);
+  const addresses = await sql(`select w.page_address ${ofLoadTestWatches} order by w.page_address`);
+  assert.equal(addresses.length, 40);
+  for (const address of addresses) {
+    assert.match(address, /^http:\/\/shop-00[12]\.shop\.test:8080\/item\/\d+$/);
+  }
+  assert.ok(addresses.includes('http://shop-001.shop.test:8080/item/1'), 'item 1 is not on shop-001');
+});
+
+// Replaces the Checks of the load-test Watches: `checks` saved over the last 4 seconds with the given
+// delay, plus as many 5 minutes ago with a delay of 500 s, and makes `overdue` Watches overdue.
+// Returns the time 10 seconds ago, from which to judge.
+async function judgedRun({ checks, delay, overdue }) {
+  await sql(`delete from checks c using watches w, users u where c.watch_id = w.id and w.user_id = u.id
+    and u.google_subject like 'load-test-%'`);
+  await sql(`update watches w set next_due_at = now() + interval '15 minutes' from users u
+    where u.id = w.user_id and u.google_subject like 'load-test-%'`);
+  if (overdue > 0) {
+    await sql(`update watches set next_due_at = now() - interval '5 minutes'
+      where id in (select w.id ${ofLoadTestWatches} order by w.id limit ${overdue})`);
+  }
+  const insert = (ago, seconds, limit) => sql(`insert into checks (watch_id, due_at, result, value, created_at)
+    select w.id, now() - ${ago} - k * interval '400 ms' - interval '${seconds} seconds', 'unchanged', 'v', now() - ${ago} - k * interval '400 ms'
+    from (select w.id ${ofLoadTestWatches}) w cross join generate_series(0, 9) k limit ${limit}`);
+  await insert(`interval '5 minutes'`, 500, 1000);
+  await insert(`interval '0 seconds'`, delay, checks);
+  const [from] = await sql(`select to_json(now() - interval '10 seconds') #>> '{}'`);
+  return from;
+}
+
+const since = async () => (await sql(`select to_json(now() - interval '10 minutes') #>> '{}'`))[0];
+
+test('[#37 R6] --judge-from judges only the Checks from that time: PASS at 1000 Checks in about 10 s, a 30 s delay and 1% overdue', async () => {
+  const result = await seed({ LOAD_TEST_SEED: 'yes', WATCH_COUNT: 100, HOST_COUNT: 2, DUE_SPREAD_MINUTES: 0 });
+  assert.equal(result.code, 0, `the seed failed:\n${result.output.slice(-3000)}`);
+
+  const from = await judgedRun({ checks: 1000, delay: 30, overdue: 1 });
+  const judged = await report('--since', await since(), '--judge-from', from);
+  assert.equal(judged.code, 0, judged.output.slice(-3000));
+  const json = lastJson(judged.stdout);
+  // The window holds the earlier Checks too; the judged part does not.
+  assert.equal(json.checks.total, 2000);
+  assert.equal(json.judgement.checks, 1000);
+  assert.equal(Date.parse(json.judgement.from), Date.parse(from));
+  assert.ok(json.judgement.checksPerSecond >= 10.5, `checksPerSecond ${json.judgement.checksPerSecond}`);
+  assert.ok(Math.abs(json.judgement.p95DelaySeconds - 30) < 1, `p95 ${json.judgement.p95DelaySeconds}`);
+  assert.equal(json.judgement.overduePercent, 1);
+  assert.deepEqual(
+    [json.judgement.rateOk, json.judgement.delayOk, json.judgement.overdueOk, json.judgement.pass],
+    [true, true, true, true],
+  );
+  assert.deepEqual(json.judgement.thresholds, { minChecksPerSecond: 10.5, maxP95DelaySeconds: 90, maxOverduePercent: 1 });
+  assert.match(judged.stdout, /^Database verdict: PASS$/m);
+
+  const plain = await report('--since', await since());
+  assert.equal(plain.code, 0, plain.output.slice(-3000));
+  assert.equal(lastJson(plain.stdout).judgement, null, 'a report without --judge-from judges');
+  assert.doesNotMatch(plain.stdout, /verdict/i);
+});
+
+for (const [name, run, failed] of [
+  ['too few Checks per second', { checks: 50, delay: 30, overdue: 0 }, 'rateOk'],
+  ['a p95 delay over 90 s', { checks: 1000, delay: 120, overdue: 0 }, 'delayOk'],
+  ['over 1% still overdue', { checks: 1000, delay: 30, overdue: 2 }, 'overdueOk'],
+]) {
+  test(`[#37 R6] --judge-from says FAIL with ${name}`, async () => {
+    const from = await judgedRun(run);
+    const judged = await report('--since', await since(), '--judge-from', from);
+    assert.equal(judged.code, 0, judged.output.slice(-3000));
+    const { judgement } = lastJson(judged.stdout);
+    for (const key of ['rateOk', 'delayOk', 'overdueOk']) {
+      assert.equal(judgement[key], key !== failed, `${key}: ${JSON.stringify(judgement)}`);
+    }
+    assert.equal(judgement.pass, false);
+    assert.match(judged.stdout, /^Database verdict: FAIL$/m);
+  });
+}
+
+test('[#37 R6] the report refuses a --judge-from that is not a time', async () => {
+  const bad = await report('--judge-from', 'not-a-time');
+  assert.notEqual(bad.code, 0, 'the report ran with a bad --judge-from');
+  assert.match(bad.output, /--judge-from[^\n]*\btime\b/i, bad.output.slice(-1500));
+});

@@ -1,0 +1,8 @@
+# For tests/61-load-test.test.mjs (ticket #37): two more names of the load shop, under the domain
+# shop.test, for a seed run with LOAD_SHOP_DOMAIN=shop.test. LOAD_SHOP_IP is the load shop's address
+# on the Compose network, which the test reads.
+services:
+  api:
+    extra_hosts:
+      - shop-001.shop.test:${LOAD_SHOP_IP:?set LOAD_SHOP_IP}
+      - shop-002.shop.test:${LOAD_SHOP_IP:?set LOAD_SHOP_IP}
