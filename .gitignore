@@ -9,3 +9,6 @@ infra/backend.hcl
 
 # The operator's Google client ID for infra/env (README, "Cloud environment").
 infra/env.auto.tfvars
+
+# The state and the saved reports of infra/load-test.sh (README, "Load test on AWS").
+infra/.load-test/

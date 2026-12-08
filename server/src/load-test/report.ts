@@ -15,6 +15,25 @@ export interface Minute {
   checksPerSecond: number;
 }
 
+// The thresholds of a judged run (ticket #37), from --judge-from to now. It passes with at least
+// this many Checks per second, a p95 delay of at most this many seconds, and at most this share of
+// the Active load-test Watches still overdue at the end.
+export const THRESHOLDS = { minChecksPerSecond: 10.5, maxP95DelaySeconds: 90, maxOverduePercent: 1 };
+
+export interface Judgement {
+  from: string;
+  checks: number;
+  checksPerSecond: number;
+  // Null without Checks.
+  p95DelaySeconds: number | null;
+  overduePercent: number;
+  rateOk: boolean;
+  delayOk: boolean;
+  overdueOk: boolean;
+  pass: boolean;
+  thresholds: typeof THRESHOLDS;
+}
+
 // What the report shows, also printed as its last line, in JSON.
 export interface LoadTestReport {
   since: string;
@@ -27,6 +46,8 @@ export interface LoadTestReport {
   failureReasons: Record<string, number>;
   stillOverdue: number;
   alerts: { created: number; sent: number };
+  // Only with --judge-from.
+  judgement: Judgement | null;
 }
 
 // The Checks of load-test Watches saved since $1, with their delay and reading method.
@@ -52,8 +73,9 @@ export async function windowStart(dataSource: DataSource, since: string | undefi
   return start;
 }
 
-// Reads the database only. Only load-test Watches count.
-export async function loadTestReport(dataSource: DataSource, since: string): Promise<LoadTestReport> {
+// Reads the database only. Only load-test Watches count. With judgeFrom, also judges the Checks saved
+// from then to now against THRESHOLDS.
+export async function loadTestReport(dataSource: DataSource, since: string, judgeFrom?: string): Promise<LoadTestReport> {
   const [{ until, seconds }] = await dataSource.query(
     `SELECT to_json(now()) #>> '{}' AS until, greatest(extract(epoch FROM now() - $1::timestamptz)::float8, 1) AS seconds`,
     [since],
@@ -77,9 +99,9 @@ export async function loadTestReport(dataSource: DataSource, since: string): Pro
      WHERE result = 'failed' GROUP BY 1 ORDER BY 2 DESC, 1`,
     [since],
   );
-  const [{ overdue }] = await dataSource.query(
-    `SELECT count(*)::int AS overdue FROM watches w ${OF_LOAD_TEST}
-       AND w.status = 'active' AND w.next_due_at < now() - interval '1 minute'`,
+  const [{ overdue, active }] = await dataSource.query(
+    `SELECT count(*) FILTER (WHERE w.next_due_at < now() - interval '1 minute')::int AS overdue, count(*)::int AS active
+     FROM watches w ${OF_LOAD_TEST} AND w.status = 'active'`,
   );
   const [alerts] = await dataSource.query(
     `SELECT count(*)::int AS created, count(a.sent_at)::int AS sent
@@ -108,6 +130,34 @@ export async function loadTestReport(dataSource: DataSource, since: string): Pro
     failureReasons: Object.fromEntries(reasons.map(({ reason, count }) => [reason, count])),
     stillOverdue: overdue,
     alerts,
+    judgement: judgeFrom === undefined ? null : await judge(dataSource, judgeFrom, active ? (overdue / active) * 100 : 0),
+  };
+}
+
+async function judge(dataSource: DataSource, from: string, overduePercent: number): Promise<Judgement> {
+  const [row] = await dataSource.query(
+    `SELECT to_json($1::timestamptz) #>> '{}' AS start, count(*)::int AS checks,
+       greatest(extract(epoch FROM now() - $1::timestamptz)::float8, 1) AS seconds,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY delay) AS p95
+     FROM (${CHECKS}) c`,
+    [from],
+  );
+  const checksPerSecond = round(row.checks / row.seconds);
+  const p95DelaySeconds = row.p95 == null ? null : round(row.p95);
+  const rateOk = checksPerSecond >= THRESHOLDS.minChecksPerSecond;
+  const delayOk = p95DelaySeconds !== null && p95DelaySeconds <= THRESHOLDS.maxP95DelaySeconds;
+  const overdueOk = overduePercent <= THRESHOLDS.maxOverduePercent;
+  return {
+    from: row.start,
+    checks: row.checks,
+    checksPerSecond,
+    p95DelaySeconds,
+    overduePercent: round(overduePercent),
+    rateOk,
+    delayOk,
+    overdueOk,
+    pass: rateOk && delayOk && overdueOk,
+    thresholds: THRESHOLDS,
   };
 }
 
@@ -141,5 +191,19 @@ export function formatReport(report: LoadTestReport): string {
     `Failure reasons: ${reasons.length ? reasons.map(([reason, count]) => `${reason} ${count}`).join(', ') : 'none'}`,
     `Still overdue (Active Watches due over 1 minute ago): ${report.stillOverdue}`,
     `Alerts: ${report.alerts.created} created, ${report.alerts.sent} sent`,
+    ...(report.judgement ? ['', ...formatJudgement(report.judgement)] : []),
   ].join('\n');
+}
+
+// Ends with `Database verdict: PASS` or `FAIL`, which infra/load-test.sh reads.
+function formatJudgement(judgement: Judgement): string[] {
+  const { thresholds } = judgement;
+  const mark = (ok: boolean) => (ok ? 'ok' : 'NOT MET');
+  return [
+    `Judged from ${judgement.from} to the end: ${judgement.checks} Checks`,
+    `  Checks per second: ${judgement.checksPerSecond} (at least ${thresholds.minChecksPerSecond}) ${mark(judgement.rateOk)}`,
+    `  p95 delay: ${judgement.p95DelaySeconds ?? '-'} s (at most ${thresholds.maxP95DelaySeconds} s) ${mark(judgement.delayOk)}`,
+    `  Still overdue: ${judgement.overduePercent}% of the Active load-test Watches (at most ${thresholds.maxOverduePercent}%) ${mark(judgement.overdueOk)}`,
+    `Database verdict: ${judgement.pass ? 'PASS' : 'FAIL'}`,
+  ];
 }
