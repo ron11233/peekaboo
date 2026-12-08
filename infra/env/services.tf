@@ -26,7 +26,7 @@ variable "alert_sending_paused" {
 }
 
 variable "services_desired_count" {
-  description = "How many tasks each of the five services runs. infra/env.sh sets 0 until the migrations have run, then 1."
+  description = "How many tasks each of the five services runs. infra/env.sh sets 0 until the migrations have run, then 1. The workers then scale from there (scaling.tf)."
   type        = number
   default     = 0
 }
@@ -178,7 +178,8 @@ resource "aws_ecs_task_definition" "service" {
     operating_system_family = "LINUX"
   }
 
-  container_definitions = jsonencode([{
+  # The workers get Fargate's longest stop, 120 s, so a job in progress finishes when scaling in.
+  container_definitions = jsonencode([merge(contains(keys(local.worker_queue), each.key) ? { stopTimeout = 120 } : {}, {
     name        = each.key
     image       = each.value.image
     essential   = true
@@ -195,7 +196,7 @@ resource "aws_ecs_task_definition" "service" {
         awslogs-stream-prefix = "ecs"
       }
     }
-  }])
+  })])
 }
 
 resource "aws_ecs_service" "service" {

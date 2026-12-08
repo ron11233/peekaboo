@@ -209,7 +209,7 @@ A Chrome extension lets me pick an element on a public web page and create a Wat
 - The API runs as an ECS service behind an API Gateway HTTP API (through a VPC link and Cloud Map), which gives it its HTTPS address. `infra/env.sh up` builds and pushes both images, then runs the migrations as a one-off "migrate" task before anything starts.
 - The scheduler, the plain-check worker, the browser-check worker, the first-check worker and the Alert sender run as five more ECS services of one task each, with no port. The scheduler, the plain-check worker and the Alert sender run the API's image; the two workers with a browser run the worker image (`server/Dockerfile.worker`, production stage), which holds Chromium. The plain-check and browser-check queues have dead-letter queues, as the first-check queue does. The Alert sender sends through SES from `ses_from_address`.
 - The three workers that open pages are in their own "worker" security group: no inbound rule, and outbound only to addresses outside `10.0.0.0/8` and to the database on port 5432. This is a second layer behind the address checks in the code. The scheduler and the Alert sender share the API's "app" group.
-- Workers scale on queue backlog.
+- Workers scale on queue backlog. Each of the three workers scales on the jobs waiting in its own queue (`ApproximateNumberOfMessagesVisible`, maximum over 1 minute) through Application Auto Scaling step policies: between 1 task and 10 (plain-check), 5 (browser-check) or 3 (first-check); none at all before the migrations have run. The plain-check and browser-check workers add 1 task at 10 jobs waiting, 2 at 50 and 4 at 200; the first-check worker 1 at 1 and 2 at 10; then wait 60 s. Each removes 1 task after 5 minutes in a row with no job waiting, then waits 300 s. The scaling alarms send no email. The maximums and steps are Terraform variables (`worker_scaling`). The workers' containers get 120 s to stop, so a job in progress finishes when scaling in.
 - GitHub Actions runs tests on pull requests that change more than text, and on request. Deployment is manual.
 - CloudWatch alarms, created by Terraform, email the operator through one SNS topic when they go off and when they clear: oldest job over 5 minutes; any dead-letter message; an Alert unsent for over 10 minutes, or set aside; no scheduler run for 5 minutes; over 20% of Checks finding a Change, or over 30% failing, across 15 minutes when there were at least 20 Checks. The scheduler and the Alert sender publish their metrics as CloudWatch embedded metric format (EMF) lines in their logs.
 
@@ -255,7 +255,7 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - How long a sign-in lasts.
 - Whether the MVP includes account deletion.
 - Scale beyond 10,000 Watches.
-- AWS cost against the earlier budget of about $50 a month. The whole environment costs an estimated $42–52 a month while up (typical prices, not confirmed against a bill).
+- AWS cost against the earlier budget of about $50 a month. The whole environment costs an estimated $42–52 a month while up (typical prices, not confirmed against a bill); with every worker at its maximum, the workers' tasks cost about $0.26 an hour, plus their public IPs (typical prices, not confirmed). The numbers are tuned on AWS in #37.
 
 ### Known limitations
 - A position-only selector can read the wrong item.
