@@ -5,6 +5,7 @@
 # The task definitions and the service accept only valid ARNs, which the mock does not make up by
 # itself.
 mock_provider "aws" {
+  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
   mock_resource "aws_service_discovery_service" {
     defaults = {
       arn = "arn:aws:servicediscovery:us-east-1:000000000000:service/srv-mock"
