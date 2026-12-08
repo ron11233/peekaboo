@@ -765,6 +765,34 @@ terraform fmt -check -recursive infra
 node --test infra/tests/*.test.mjs
 ```
 
+## Load test
+
+The load test seeds many Active Watches straight into the database, lets the scheduler and the workers check them against a shop of our own, and reports the Check rate and delay. It is not part of the test suite. Emails go to the [fake inbox](#fake-inbox).
+
+- `load-test/compose.load-test.yaml` is an overlay of `compose.yaml`. It adds the load shop (`load-test/shop/server.mjs`) under 50 host names, `shop-001.load-shop` to `shop-050.load-shop`, and allows exactly those names in `ALLOWED_INTERNAL_HOSTS` of the API, the worker and both check workers. The scheduler keeps its real [pacing](#pacing), which allows 900 Watches per website. The overlay is generated: change `load-test/generate-compose.mjs`, then run `node load-test/generate-compose.mjs`.
+- The load shop serves `GET /item/<n>` under every name, with the price in `<span id="price">`; see it at http://localhost:8082/item/1. `CHANGE_PERCENT` from your shell (0 to 100, default 1) makes every `round(100 / CHANGE_PERCENT)`-th item show the current 15-minute period too, so it changes every 15 minutes and Changes and Alerts are part of the load.
+- The seed (`server/src/load-test-seed.ts`) runs only with `LOAD_TEST_SEED=yes`. It first checks that the load shop answers, then deletes the earlier load-test Users (Google subject `load-test-…`) with their Watches and history, then writes Users `load-test-0001`, … with 20 Watches each. Real Users are untouched. Settings: `WATCH_COUNT` (default 10000), `HOST_COUNT` (default 50, at most 50; Watches go round the hosts), `DUE_SPREAD_MINUTES` (default 15: the first due times are spread evenly over that time from now) and `BROWSER_PERCENT` (default 10: every `round(100 / BROWSER_PERCENT)`-th Watch is read by browser). The Baseline is the shop's fixed price, so a changing item finds a Change at its first Check.
+- The report (`server/src/load-test-report.ts`) reads the database only, and only load-test Watches count. The window runs from `--since <time>` (default: when the seed ran) to now. It prints the Checks per minute by result and per second, the delay (saved minus due time) as p50, p95 and max overall and per reading method, the failure reasons, the Active Watches still overdue by over a minute, and the Alerts created and sent; then the same as one JSON line. With no Checks in the window it says so and exits with 1.
+
+A small run, on your machine, with 1,000 Watches due over 5 minutes:
+
+```sh
+export COMPOSE_FILE=compose.yaml:load-test/compose.load-test.yaml
+docker compose up --build -d
+docker compose run --rm -e LOAD_TEST_SEED=yes -e WATCH_COUNT=1000 -e DUE_SPREAD_MINUTES=5 api node dist/load-test-seed.js
+# Wait about 7 minutes, then:
+docker compose run --rm api node dist/load-test-report.js
+```
+
+Read the delay against the scheduling: the scheduler runs once a minute, so a Watch waits up to 60 seconds for its run, then the [pacing](#pacing) delays each job by 0 to 59 seconds on purpose, and a value that differs waits 10 seconds more for its [second look](#second-look). So delays up to about 2 minutes are normal (a small run on a Mac gave p50 62 s, p95 103 s, max 119 s); a delay that keeps growing, or Watches still overdue, means the workers fall behind. If a number looks wrong, check with `docker compose ps -a` that no service has stopped: with 4 GB for Docker, one run had the Alert sender killed for lack of memory, so its Alerts stayed unsent until `docker compose up -d alert-sender`. At 10,000 Watches (the defaults) the stack must record about 11 Checks per second. The measurements of capacity are made on AWS.
+
+The load-test Watches stay in your database and are checked every 15 minutes while the overlay is on. Without it, their pages are refused and they become Broken. To remove them, then go back to the normal stack:
+
+```sh
+docker compose exec db psql -U peekaboo -d peekaboo -c "delete from users where google_subject like 'load-test-%'"
+unset COMPOSE_FILE
+```
+
 ## Tests
 
 From the repo root, with Node 24 and the [LocalStack token](#localstack-token):
@@ -775,7 +803,7 @@ npx playwright install chromium
 node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025, 8081, 8082, 8083 and 8084 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). The browser tests (`tests/41-browser-first-check.test.mjs`) add a second one, `tests/step-shop` (`tests/compose.step-shop.yaml`, port 8082). `tests/42-browser-page-cases.test.mjs` and the tests of scheduled browser Checks (`tests/43` to `tests/45`) use it too. The tests of address blocking (`tests/47-internal-addresses.test.mjs`) add `tests/compose.internal-net.yaml`: a server that must never be reached, and one on a network of its own with an address that counts as public (the subnets `11.22.33.0/24` and `169.254.77.0/24` must be free in Docker). `tests/48-slow-lookups.test.mjs` gives the API and then the worker a resolver that does not answer (`tests/compose.slow-dns.yaml` and `tests/compose.slow-dns-worker.yaml`, subnet `11.22.34.0/24`). All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
+Stop the service first and move any `.env` file aside. The tests use ports 3000, 5432, 4566, 8025, 8081, 8082, 8083 and 8084 and their own database, so your data is kept. They start the whole service and call it from outside the containers. The first Check tests (`tests/18-first-check.test.mjs`) also start a fake shop, a small server in `tests/fake-shop` that serves the pages they set (`tests/compose.fake-shop.yaml` adds it to the Compose stack). The browser tests (`tests/41-browser-first-check.test.mjs`) add a second one, `tests/step-shop` (`tests/compose.step-shop.yaml`, port 8082). `tests/42-browser-page-cases.test.mjs` and the tests of scheduled browser Checks (`tests/43` to `tests/45`) use it too. The tests of address blocking (`tests/47-internal-addresses.test.mjs`) add `tests/compose.internal-net.yaml`: a server that must never be reached, and one on a network of its own with an address that counts as public (the subnets `11.22.33.0/24` and `169.254.77.0/24` must be free in Docker). `tests/61-load-test.test.mjs` runs a [load test](#load-test) of 20 Watches with the load shop (port 8082). `tests/48-slow-lookups.test.mjs` gives the API and then the worker a resolver that does not answer (`tests/compose.slow-dns.yaml` and `tests/compose.slow-dns-worker.yaml`, subnet `11.22.34.0/24`). All tests also need `openssl` and internet access, to check that the real Google check refuses tokens. A full run takes about 25 minutes.
 
 ## CI
 
