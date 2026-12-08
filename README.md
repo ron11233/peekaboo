@@ -543,6 +543,7 @@ The cloud environment is Terraform in `infra/`:
 - `infra/bootstrap/` creates the S3 bucket for the Terraform state, once per AWS account. Its own state stays on your machine.
 - `infra/env/` is the network, the database, the queues, the API and the other services. Its state is in that bucket, locked with an S3 lock file.
 - `infra/env.sh up|down` creates or removes `infra/env`, and `up` also deploys the API and the services.
+- `infra/load-test.sh` runs the load test on it (see [Load test on AWS](#load-test-on-aws)).
 
 What `up` creates in `us-east-1`: a VPC (`10.0.0.0/16`) across two availability zones, with two public subnets that route to an internet gateway and two private subnets with no route out (there is no NAT gateway). PostgreSQL 18 (`db.t4g.micro`, 20 GB gp3, single-AZ, encrypted, SSL required, backups kept 1 day) runs in the private subnets and is not publicly accessible. It accepts port 5432 only from the "app" and "worker" security groups. The database and its user are both `peekaboo`. RDS keeps the master password in Secrets Manager; Terraform never sees it. Every resource is tagged `Project=peekaboo` and `ManagedBy=terraform`.
 
@@ -771,8 +772,8 @@ The load test seeds many Active Watches straight into the database, lets the sch
 
 - `load-test/compose.load-test.yaml` is an overlay of `compose.yaml`. It adds the load shop (`load-test/shop/server.mjs`) under 50 host names, `shop-001.load-shop` to `shop-050.load-shop`, and allows exactly those names in `ALLOWED_INTERNAL_HOSTS` of the API, the worker and both check workers. The scheduler keeps its real [pacing](#pacing), which allows 900 Watches per website. The overlay is generated: change `load-test/generate-compose.mjs`, then run `node load-test/generate-compose.mjs`.
 - The load shop serves `GET /item/<n>` under every name, with the price in `<span id="price">`; see it at http://localhost:8082/item/1. `CHANGE_PERCENT` from your shell (0 to 100, default 1) makes every `round(100 / CHANGE_PERCENT)`-th item show the current 15-minute period too, so it changes every 15 minutes and Changes and Alerts are part of the load.
-- The seed (`server/src/load-test-seed.ts`) runs only with `LOAD_TEST_SEED=yes`. It first checks that the load shop answers, then deletes the earlier load-test Users (Google subject `load-test-…`) with their Watches and history, then writes Users `load-test-0001`, … with 20 Watches each. Real Users are untouched. Settings: `WATCH_COUNT` (default 10000), `HOST_COUNT` (default 50, at most 50; Watches go round the hosts), `DUE_SPREAD_MINUTES` (default 15: the first due times are spread evenly over that time from now) and `BROWSER_PERCENT` (default 10: every `round(100 / BROWSER_PERCENT)`-th Watch is read by browser). The Baseline is the shop's fixed price, so a changing item finds a Change at its first Check.
-- The report (`server/src/load-test-report.ts`) reads the database only, and only load-test Watches count. The window runs from `--since <time>` (default: when the seed ran) to now. It prints the Checks per minute by result and per second, the delay (saved minus due time) as p50, p95 and max overall and per reading method, the failure reasons, the Active Watches still overdue by over a minute, and the Alerts created and sent; then the same as one JSON line. With no Checks in the window it says so and exits with 1.
+- The seed (`server/src/load-test-seed.ts`) runs only with `LOAD_TEST_SEED=yes`. It first checks that the load shop answers, then deletes the earlier load-test Users (Google subject `load-test-…`) with their Watches and history, then writes Users `load-test-0001`, … with 20 Watches each. Real Users are untouched. Settings: `WATCH_COUNT` (default 10000), `HOST_COUNT` (default 50, at most 50; Watches go round the hosts), `DUE_SPREAD_MINUTES` (default 15: the first due times are spread evenly over that time from now), `BROWSER_PERCENT` (default 10: every `round(100 / BROWSER_PERCENT)`-th Watch is read by browser), `LOAD_SHOP_DOMAIN` (default `load-shop`: the hosts are `shop-001.<domain>`, ...) and `LOAD_TEST_EMAIL` (default `load-{n}@load-test.invalid`: each User's email, `{n}` being its 4-digit number). The Baseline is the shop's fixed price, so a changing item finds a Change at its first Check.
+- The report (`server/src/load-test-report.ts`) reads the database only, and only load-test Watches count. The window runs from `--since <time>` (default: when the seed ran) to now. It prints the Checks per minute by result and per second, the delay (saved minus due time) as p50, p95 and max overall and per reading method, the failure reasons, the Active Watches still overdue by over a minute, and the Alerts created and sent; then the same as one JSON line. With no Checks in the window it says so and exits with 1. `--judge-from <time>` also judges the Checks saved from that time to now, and ends the table with `Database verdict: PASS` or `FAIL` (the JSON's `judgement`): PASS needs at least 10.5 Checks per second, a p95 delay of at most 90 s, and at most 1% of the Active load-test Watches still overdue. The thresholds are `THRESHOLDS` in `server/src/load-test/report.ts`.
 
 A small run, on your machine, with 1,000 Watches due over 5 minutes:
 
@@ -792,6 +793,30 @@ The load-test Watches stay in your database and are checked every 15 minutes whi
 docker compose exec db psql -U peekaboo -d peekaboo -c "delete from users where google_subject like 'load-test-%'"
 unset COMPOSE_FILE
 ```
+
+### Load test on AWS
+
+`infra/load-test.sh` runs the same load test on the deployed environment, with production settings: nothing is exempt from the [address check](#internal-addresses), and the workers keep their security group. The load shop runs as a public ECS task (port 8080 open to anyone, while the test runs), and the Watches name it through [sslip.io](https://sslip.io), a free DNS service where `shop-001.3-80-1-2.sslip.io` is `3.80.1.2`. Alerts go through SES to its mailbox simulator, `success+0001@simulator.amazonses.com`, ..., which accepts them and delivers nothing. The Terraform is behind the variable `load_test` (default `false`), in `infra/env/load-test.tf`.
+
+```sh
+infra/env.sh up                # the commit to measure
+infra/load-test.sh start       # type "yes": adds the load shop, checks that its first page loads
+infra/load-test.sh seed        # 10,000 Active Watches, first due over 15 minutes
+# Wait 1 hour, then:
+infra/load-test.sh report      # PASS or FAIL, also saved in infra/.load-test/
+infra/load-test.sh stop        # type "yes": removes the load shop and the load-test tasks
+infra/env.sh down
+infra/load-test.sh leftovers   # must say "Nothing left"
+```
+
+- `start` and `stop` apply like the last step of `up`, with the image that runs and `infra/env.auto.tfvars`, and `load_test` on or off. `stop` is safe to run twice. Both, and `seed` and `report`, refuse while the environment is down. `start` waits for the load shop, then checks from your machine that `http://shop-001.<ip-with-dashes>.sslip.io:8080/item/1` loads; if not, check that sslip.io answers (`dig +short shop-001.<ip-with-dashes>.sslip.io`).
+- `seed` runs the seed as a one-off task (API image, "app" security group) with the defaults above and `LOAD_SHOP_DOMAIN=<ip-with-dashes>.sslip.io`, which checks the shop again from inside AWS before it writes anything. It prints the task's log and keeps the seed time and the shop's IP in `infra/.load-test/state` (git-ignored). The load shop's `CHANGE_PERCENT` is `load_shop_change_percent` (default 1).
+- `report` refuses until 15 minutes after the seed, and is meant for about an hour after it. It runs the database report with `--judge-from` the seed time + 15 minutes, so the run is judged on its last 45 minutes, and prints, from AWS: the jobs waiting and the age of the oldest job on each queue, for each minute since the seed (CloudWatch, the most in each minute); the scaling activity of each worker (the task counts that scaling set, which may include earlier runs) and its running and desired tasks now; and the most jobs at once on each `-dead` queue since the judged window started. **Overall: PASS** needs the database's PASS and no dead-letter job. It warns if the shop's IP has changed since the seed (a replaced task gets a new one, and every Check then fails): seed again. Everything it prints is saved in `infra/.load-test/report-<time>.txt`.
+- `leftovers` lists any `peekaboo` ECS cluster, RDS instance or SQS queue in `us-east-1` with the time, and exits with 1 if there is one. A deleted queue or database can show for a minute or two: run it again.
+
+Don't run `infra/env.sh up` during the run: it applies without `load_test`, which removes the load shop. Leave the [alarms](#alarms) on and note any that go off. To try other scaling, change `worker_scaling` in `infra/env.auto.tfvars`, run `start` again, which applies it, then `seed` again.
+
+**Cost:** on top of the environment itself, the workers cost at most about $0.35 an hour (all 18 tasks at their maximum, with their public IPs; see [Cost](#cloud-environment)), the load shop about $0.02 an hour, and the Alerts a few cents: the simulator bills them like normal emails, about 400 an hour at `CHANGE_PERCENT` 1. In the SES sandbox the daily sending quota may hold Alerts back, so they retry; whether simulator emails count against it is not confirmed.
 
 ## Tests
 

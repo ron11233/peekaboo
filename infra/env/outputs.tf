@@ -67,3 +67,22 @@ output "log_group_name" {
   description = "The log group of the API and migrate tasks"
   value       = aws_cloudwatch_log_group.api.name
 }
+
+# For infra/load-test.sh (#37). The load-test outputs are null while load_test is false.
+
+output "api_image_tag" {
+  description = "The image tag that runs: the git commit of the last up"
+  value       = var.api_image_tag
+}
+
+output "load_test_seed_task_definition" {
+  value = try(aws_ecs_task_definition.load_test["seed"].family, null)
+}
+
+output "load_test_report_task_definition" {
+  value = try(aws_ecs_task_definition.load_test["report"].family, null)
+}
+
+output "load_test_log_group_name" {
+  value = one(aws_cloudwatch_log_group.load_test[*].name)
+}
