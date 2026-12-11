@@ -4,26 +4,26 @@
 # tests/services.auto.tfvars (ses_from_address = "Peekaboo <alerts@example.test>").
 
 mock_provider "aws" {
-  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
+  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000000:role/mock" } }
-  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:us-east-1:000000000000:service/srv-mock" } }
+  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:eu-north-1:000000000000:service/srv-mock" } }
   mock_data "aws_caller_identity" { defaults = { account_id = "000000000000" } }
 }
 
 override_data {
   target = data.aws_availability_zones.available
   values = {
-    names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    names = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
   }
 }
 
 override_resource {
   target = aws_db_instance.db
   values = {
-    address = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+    address = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
     master_user_secret = [{
       kms_key_id    = "alias/aws/secretsmanager"
-      secret_arn    = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"
+      secret_arn    = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"
       secret_status = "active"
     }]
   }
@@ -161,7 +161,7 @@ run "r2_five_services_with_their_image_command_and_size" {
         jsondecode(t.container_definitions)[0].logConfiguration.logDriver == "awslogs" &&
         jsondecode(t.container_definitions)[0].logConfiguration.options["awslogs-group"] == "/ecs/peekaboo-${k}" &&
         jsondecode(t.container_definitions)[0].logConfiguration.options["awslogs-group"] == aws_cloudwatch_log_group.service[k].name &&
-        jsondecode(t.container_definitions)[0].logConfiguration.options["awslogs-region"] == "us-east-1"
+        jsondecode(t.container_definitions)[0].logConfiguration.options["awslogs-region"] == "eu-north-1"
       )
     ])
     error_message = "[R2] Each service must log to its own Terraform-managed log group, /ecs/peekaboo-<service>."
@@ -235,47 +235,47 @@ run "r4_settings_of_each_service" {
         scheduler = {
           NODE_ENV                = "production"
           DATABASE_SSL            = "verify"
-          DATABASE_HOST           = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST           = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT           = "5432"
           DATABASE_NAME           = "peekaboo"
-          AWS_REGION              = "us-east-1"
+          AWS_REGION              = "eu-north-1"
           PLAIN_CHECK_QUEUE_URL   = aws_sqs_queue.plain_check.url
           BROWSER_CHECK_QUEUE_URL = aws_sqs_queue.browser_check.url
         }
         plain-check-worker = {
           NODE_ENV              = "production"
           DATABASE_SSL          = "verify"
-          DATABASE_HOST         = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST         = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT         = "5432"
           DATABASE_NAME         = "peekaboo"
-          AWS_REGION            = "us-east-1"
+          AWS_REGION            = "eu-north-1"
           PLAIN_CHECK_QUEUE_URL = aws_sqs_queue.plain_check.url
         }
         browser-check-worker = {
           NODE_ENV                = "production"
           DATABASE_SSL            = "verify"
-          DATABASE_HOST           = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST           = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT           = "5432"
           DATABASE_NAME           = "peekaboo"
-          AWS_REGION              = "us-east-1"
+          AWS_REGION              = "eu-north-1"
           BROWSER_CHECK_QUEUE_URL = aws_sqs_queue.browser_check.url
         }
         first-check-worker = {
           NODE_ENV              = "production"
           DATABASE_SSL          = "verify"
-          DATABASE_HOST         = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST         = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT         = "5432"
           DATABASE_NAME         = "peekaboo"
-          AWS_REGION            = "us-east-1"
+          AWS_REGION            = "eu-north-1"
           FIRST_CHECK_QUEUE_URL = aws_sqs_queue.first_check.url
         }
         alert-sender = {
           NODE_ENV             = "production"
           DATABASE_SSL         = "verify"
-          DATABASE_HOST        = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST        = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT        = "5432"
           DATABASE_NAME        = "peekaboo"
-          AWS_REGION           = "us-east-1"
+          AWS_REGION           = "eu-north-1"
           EMAIL_SENDER         = "ses"
           SES_FROM_ADDRESS     = "Peekaboo <alerts@example.test>"
           ALERT_SENDING_PAUSED = "false"
@@ -290,8 +290,8 @@ run "r4_settings_of_each_service" {
       for t in aws_ecs_task_definition.service :
       { for s in jsondecode(t.container_definitions)[0].secrets : s.name => s.valueFrom } ==
       {
-        DATABASE_USER     = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:username::"
-        DATABASE_PASSWORD = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:password::"
+        DATABASE_USER     = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:username::"
+        DATABASE_PASSWORD = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:password::"
       }
     ])
     error_message = "[R4] Each service must take only the database user and password, from the RDS secret."
@@ -484,7 +484,7 @@ run "r8_task_roles_allow_only_what_each_service_needs" {
         alert-sender = [{
           effect   = "Allow"
           actions  = toset(["ses:SendEmail"])
-          resource = toset(["arn:aws:ses:us-east-1:000000000000:identity/example.test"])
+          resource = toset(["arn:aws:ses:eu-north-1:000000000000:identity/example.test"])
         }]
       }
     )
@@ -544,7 +544,7 @@ run "r9_execution_role_allows_only_what_is_listed" {
           a == "ecr:GetAuthorizationToken" ? toset(flatten([s.Resource])) == toset(["*"]) :
           startswith(a, "ecr:") ? toset(flatten([s.Resource])) == toset([aws_ecr_repository.api.arn, aws_ecr_repository.worker.arn]) :
           startswith(a, "secretsmanager:") ? toset(flatten([s.Resource])) == toset([
-            "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock",
+            "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock",
           ]) :
           toset(flatten([s.Resource])) == toset([for g in aws_cloudwatch_log_group.service : "${g.arn}:*"])
         )

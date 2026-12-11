@@ -25,7 +25,7 @@ variable "api_desired_count" {
 }
 
 locals {
-  region    = "us-east-1"
+  region    = "eu-north-1"
   api_image = "${aws_ecr_repository.api.repository_url}:${var.api_image_tag}"
   # The secret that RDS manages. join() rather than one(), so that the mock tests that leave it out
   # still plan.

@@ -4,14 +4,14 @@ terraform {
   # The bucket comes from infra/backend.hcl, which infra/bootstrap writes.
   backend "s3" {
     key          = "env/terraform.tfstate"
-    region       = "us-east-1"
+    region       = "eu-north-1"
     encrypt      = true
     use_lockfile = true
   }
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-north-1"
 
   default_tags {
     tags = {

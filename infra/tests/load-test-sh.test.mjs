@@ -19,7 +19,7 @@
 // R10 stop: applies load_test=false the same way; safe to run twice
 // R11 leftovers: lists any peekaboo ECS cluster, RDS instance or SQS queue and exits non-zero if
 //     any is left, needing no Terraform
-// R12 usage; every aws call is in us-east-1
+// R12 usage; every aws call is in eu-north-1
 // R13 git ignores infra/.load-test/, where the state and the reports are kept
 //
 // Contracts: `infra/load-test.sh start|seed|report|stop|leftovers`; the state file
@@ -49,7 +49,7 @@ const SCRIPT = fileURLToPath(new URL('../load-test.sh', import.meta.url));
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ACCOUNT = '123456789012';
 const TAG = 'abcdef0123456789abcdef0123456789abcdef01';
-const SHOP_TASK = `arn:aws:ecs:us-east-1:${ACCOUNT}:task/peekaboo/5h0p0000aaaa`;
+const SHOP_TASK = `arn:aws:ecs:eu-north-1:${ACCOUNT}:task/peekaboo/5h0p0000aaaa`;
 const SHOP_IP = '3.80.1.2';
 const SHOP_URL = 'http://shop-001.3-80-1-2.sslip.io:8080/item/1';
 const OUTPUTS = {
@@ -107,7 +107,7 @@ const has = (...words) => words.every((w) => args.includes(w));
 const after = (flag) => { const i = args.indexOf(flag); if (i >= 0) return args[i + 1]; const a = args.find((x) => x.startsWith(flag + '=')); return a && a.slice(flag.length + 1); };
 const out = (text) => process.stdout.write(text === '' ? '' : text + '\\n');
 const fail = (message, code = 254) => { console.error(message); process.exit(code); };
-const tasks = Object.entries(config.tasks).map(([family, t]) => ({ family, ...t, arn: 'arn:aws:ecs:us-east-1:${ACCOUNT}:task/peekaboo/' + t.id }));
+const tasks = Object.entries(config.tasks).map(([family, t]) => ({ family, ...t, arn: 'arn:aws:ecs:eu-north-1:${ACCOUNT}:task/peekaboo/' + t.id }));
 if (tool === 'aws') {
   if (has('ecs', 'describe-services')) {
     if (args.includes('peekaboo-api')) {
@@ -161,7 +161,7 @@ function setup({ backend = true, tfvars = true, ...overrides } = {}) {
   mkdirSync(bin);
   copyFileSync(SCRIPT, join(infra, 'load-test.sh'));
   chmodSync(join(infra, 'load-test.sh'), 0o755);
-  if (backend) writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "us-east-1"\n');
+  if (backend) writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "eu-north-1"\n');
   if (tfvars) writeFileSync(join(infra, 'env.auto.tfvars'), 'google_client_id = "test.apps.googleusercontent.com"\n');
   const log = join(root, 'calls.log');
   writeFileSync(log, '');
@@ -244,7 +244,7 @@ function section(output, heading) {
 }
 const everyAwsCallInUsEast1 = (calls) => {
   for (const call of calls.filter((c) => c.tool === 'aws')) {
-    assert.equal(arg(call, '--region'), 'us-east-1', `an aws call outside us-east-1: aws ${call.args.join(' ')}`);
+    assert.equal(arg(call, '--region'), 'eu-north-1', `an aws call outside eu-north-1: aws ${call.args.join(' ')}`);
   }
 };
 
@@ -386,7 +386,7 @@ test('[#37 R8][#37 R12] seed runs the seed task on the shop\'s sslip.io names in
   assert.equal(overrides.containerOverrides[0].name, 'load-test-seed');
   assert.deepEqual(overrides.containerOverrides[0].environment, [{ name: 'LOAD_SHOP_DOMAIN', value: '3-80-1-2.sslip.io' }]);
 
-  const arn = `arn:aws:ecs:us-east-1:${ACCOUNT}:task/peekaboo/5eed00001111`;
+  const arn = `arn:aws:ecs:eu-north-1:${ACCOUNT}:task/peekaboo/5eed00001111`;
   const waited = calls.findIndex((c) => isAws('ecs', 'wait', 'tasks-stopped')(c) && c.args.includes(arn));
   const described = calls.findIndex((c) => isAws('ecs', 'describe-tasks')(c) && c.args.includes(arn));
   assert.ok(waited > calls.indexOf(run) && described > waited, `the script must wait for the task, then read its exit code:\n  ${show(calls)}`);
@@ -573,9 +573,9 @@ test('[#37 R11][#37 R12] leftovers says nothing is left, with the time, and need
 test('[#37 R11] leftovers lists what is left and exits non-zero', () => {
   const ctx = setup({
     leftovers: {
-      clusters: `arn:aws:ecs:us-east-1:${ACCOUNT}:cluster/peekaboo`,
+      clusters: `arn:aws:ecs:eu-north-1:${ACCOUNT}:cluster/peekaboo`,
       dbs: 'peekaboo',
-      queues: `https://sqs.us-east-1.amazonaws.com/${ACCOUNT}/peekaboo-plain-check\thttps://sqs.us-east-1.amazonaws.com/${ACCOUNT}/peekaboo-plain-check-dead`,
+      queues: `https://sqs.eu-north-1.amazonaws.com/${ACCOUNT}/peekaboo-plain-check\thttps://sqs.eu-north-1.amazonaws.com/${ACCOUNT}/peekaboo-plain-check-dead`,
     },
   });
   const { status, output } = runScript(ctx, ['leftovers']);
@@ -587,7 +587,7 @@ test('[#37 R11] leftovers lists what is left and exits non-zero', () => {
 });
 
 test('[#37 R11] leftovers exits non-zero when only a queue is left', () => {
-  const ctx = setup({ leftovers: { clusters: '', dbs: '', queues: `https://sqs.us-east-1.amazonaws.com/${ACCOUNT}/peekaboo-first-check` } });
+  const ctx = setup({ leftovers: { clusters: '', dbs: '', queues: `https://sqs.eu-north-1.amazonaws.com/${ACCOUNT}/peekaboo-first-check` } });
   const { status, output } = runScript(ctx, ['leftovers']);
   assert.notEqual(status, 0);
   assert.ok(output.includes('peekaboo-first-check'), output);

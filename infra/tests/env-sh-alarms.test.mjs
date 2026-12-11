@@ -34,7 +34,7 @@ function setup(tfvars) {
   mkdirSync(bin);
   copyFileSync(SCRIPT, join(infra, 'env.sh'));
   chmodSync(join(infra, 'env.sh'), 0o755);
-  writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "us-east-1"\n');
+  writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "eu-north-1"\n');
   if (tfvars !== null) writeFileSync(join(infra, 'env.auto.tfvars'), tfvars);
   for (const tool of ['terraform', 'aws']) {
     writeFileSync(join(bin, tool), FAKE);

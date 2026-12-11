@@ -9,25 +9,25 @@
 
 mock_provider "aws" {
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000000:role/mock" } }
-  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:us-east-1:000000000000:service/srv-mock" } }
-  mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:us-east-1:000000000000:peekaboo-alarms" } }
+  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:eu-north-1:000000000000:service/srv-mock" } }
+  mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:eu-north-1:000000000000:peekaboo-alarms" } }
   mock_data "aws_caller_identity" { defaults = { account_id = "000000000000" } }
 }
 
 override_data {
   target = data.aws_availability_zones.available
   values = {
-    names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    names = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
   }
 }
 
 override_resource {
   target = aws_db_instance.db
   values = {
-    address = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+    address = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
     master_user_secret = [{
       kms_key_id    = "alias/aws/secretsmanager"
-      secret_arn    = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"
+      secret_arn    = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"
       secret_status = "active"
     }]
   }
@@ -41,32 +41,32 @@ override_resource {
 # Each scaling policy with an ARN of the form AWS gives it: the alarms refuse the mock's random ones.
 override_resource {
   target = aws_appautoscaling_policy.scale_out["plain-check-worker"]
-  values = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-plain-check-worker:policyName/peekaboo-plain-check-worker-scale-out" }
+  values = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-plain-check-worker:policyName/peekaboo-plain-check-worker-scale-out" }
 }
 
 override_resource {
   target = aws_appautoscaling_policy.scale_in["plain-check-worker"]
-  values = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-plain-check-worker:policyName/peekaboo-plain-check-worker-scale-in" }
+  values = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-plain-check-worker:policyName/peekaboo-plain-check-worker-scale-in" }
 }
 
 override_resource {
   target = aws_appautoscaling_policy.scale_out["browser-check-worker"]
-  values = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-browser-check-worker:policyName/peekaboo-browser-check-worker-scale-out" }
+  values = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-browser-check-worker:policyName/peekaboo-browser-check-worker-scale-out" }
 }
 
 override_resource {
   target = aws_appautoscaling_policy.scale_in["browser-check-worker"]
-  values = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-browser-check-worker:policyName/peekaboo-browser-check-worker-scale-in" }
+  values = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-browser-check-worker:policyName/peekaboo-browser-check-worker-scale-in" }
 }
 
 override_resource {
   target = aws_appautoscaling_policy.scale_out["first-check-worker"]
-  values = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-first-check-worker:policyName/peekaboo-first-check-worker-scale-out" }
+  values = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-first-check-worker:policyName/peekaboo-first-check-worker-scale-out" }
 }
 
 override_resource {
   target = aws_appautoscaling_policy.scale_in["first-check-worker"]
-  values = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-first-check-worker:policyName/peekaboo-first-check-worker-scale-in" }
+  values = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/peekaboo-first-check-worker:policyName/peekaboo-first-check-worker-scale-in" }
 }
 
 run "r1_r2_scale_out_adds_the_steps_on_jobs_waiting_in_its_own_queue" {
