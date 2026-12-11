@@ -48,7 +48,8 @@ const chdir = args.find((a) => a.startsWith('-chdir='));
 let stdin = '';
 try { stdin = args.includes('--password-stdin') ? readFileSync(0, 'utf8') : ''; } catch {}
 const tfVars = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('TF_VAR_')));
-appendFileSync(config.log, JSON.stringify({ tool, args, dir: chdir ? chdir.slice(7) : process.cwd(), tfVars, stdin }) + '\\n');
+const region = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION;
+appendFileSync(config.log, JSON.stringify({ tool, args, dir: chdir ? chdir.slice(7) : process.cwd(), tfVars, stdin, region }) + '\\n');
 const has = (...words) => words.every((w) => args.includes(w));
 const out = (text) => process.stdout.write(text + '\\n');
 if (tool === 'aws') {
@@ -261,4 +262,16 @@ test('[R10] env.sh down destroys with the "yes" prompt kept, reading infra/env.a
   assert.ok(!destroy.args.includes('-auto-approve'));
   assert.ok(usesTfvars(destroy, ctx), `destroy must read infra/env.auto.tfvars: ${text(destroy)}`);
   assert.equal(calls.filter((c) => c.tool === 'docker' || isTf('apply')(c) || isAws('ecs')(c)).length, 0, show(calls));
+});
+
+test('env.sh up runs every aws command in eu-north-1, even when the profile names no region', () => {
+  const ctx = setup();
+  const { status, output, calls } = runScript(ctx, ['up'], { AWS_REGION: '', AWS_DEFAULT_REGION: '', AWS_CONFIG_FILE: '/dev/null' });
+  assert.equal(status, 0, `${output}\n  ${show(calls)}`);
+  const aws = calls.filter((c) => c.tool === 'aws');
+  assert.ok(aws.some(isAws('ecs', 'run-task')), `the migration must run:\n  ${show(calls)}`);
+  for (const call of aws) {
+    const named = call.args.join(' ').match(/--region[= ](\S+)/)?.[1];
+    assert.equal(named ?? call.region, 'eu-north-1', `aws ${call.args.join(' ')} must run in eu-north-1`);
+  }
 });

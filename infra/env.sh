@@ -7,6 +7,8 @@
 # API's address. It refuses uncommitted changes, so the images always match a commit. Running it again
 # after a failure is safe.
 set -euo pipefail
+# Every resource is in eu-north-1, whatever region the profile names, if any.
+export AWS_REGION=eu-north-1
 
 usage() {
   echo "Usage: infra/env.sh up|down" >&2
