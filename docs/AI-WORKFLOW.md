@@ -304,6 +304,16 @@ Newest last.
 - **Known risk:** It costs more per ticket, and it is judged from one ticket. The plan, not the model, caused part of the rework. The alias `opus` moves to newer models over time. The `CLAUDE_CODE_EFFORT_LEVEL` environment variable would still override the effort setting.
 - **Result:** Not yet observed.
 
+### 30. Memory records the live AWS environment
+
+- **Date:** 2026-12-11
+- **File:** `~/.claude/projects/-Users-ronmizrahi-peekaboo/memory/aws-deployment.md` (and its line in `MEMORY.md`)
+- **Problem:** Peekaboo was deployed to AWS for the first time. The live environment costs money and depends on settings that are kept outside the repository: the AWS profile names no region, SES sends from a verified Gmail address, the Google OAuth project is in testing mode, and an extension copy outside the repo points at the deployed API. A later session would not know any of this.
+- **Change:** A project memory records these facts, says that Chromium's sandbox question is still open, and says that `down` deletes the data.
+- **Design choice:** It holds only pointers and decisions: no account ID, secrets or client secret.
+- **Known risk:** It goes stale after `down`, or once the API address changes. The memory says to check before relying on it.
+- **Result:** Not yet observed.
+
 ## Design trade-offs
 
 Product decisions I worked through with the agent, apart from the changes to the agents above.
