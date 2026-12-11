@@ -627,7 +627,9 @@ The Alert sender needs a From address at a domain verified in SES in `eu-north-1
 echo 'ses_from_address = "Peekaboo <alerts@YOUR_DOMAIN>"' >> infra/env.auto.tfvars
 ```
 
-`up` refuses to start without it. The sender's role may send only from that domain. While your SES account is in the sandbox, SES delivers only to verified addresses: verify your own (in the SES console, Identities, Create identity, Email address) and sign in to the extension with it.
+`up` refuses to start without it. The sender's role may send only from that address or its domain.
+
+**Without a domain, while testing:** SES can also send from one verified address, such as your own Gmail address. In the SES console in `eu-north-1`, open **Identities > Create identity > Email address**, enter it, and click the link SES emails you. Then use it as the From address, for example `ses_from_address = "Peekaboo <you@gmail.com>"`. Since the email doesn't come from Google's servers, Gmail may put Alerts in spam. Use a domain before anyone else uses Peekaboo. While your SES account is in the sandbox, SES delivers only to verified addresses: verify your own (in the SES console, Identities, Create identity, Email address) and sign in to the extension with it.
 
 To pause sending, add `alert_sending_paused = true` to `infra/env.auto.tfvars` and run `up` again: the sender restarts with `ALERT_SENDING_PAUSED=true`. Remove it, or set `false`, and run `up` again to send what was held back. While sending is paused, the unsent-Alert alarm goes off after about 10 minutes.
 

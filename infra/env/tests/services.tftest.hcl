@@ -484,11 +484,11 @@ run "r8_task_roles_allow_only_what_each_service_needs" {
         alert-sender = [{
           effect   = "Allow"
           actions  = toset(["ses:SendEmail"])
-          resource = toset(["arn:aws:ses:eu-north-1:000000000000:identity/example.test"])
+          resource = toset(["arn:aws:ses:eu-north-1:000000000000:identity/example.test", "arn:aws:ses:eu-north-1:000000000000:identity/alerts@example.test"])
         }]
       }
     )
-    error_message = "[R8] Each task role may do only what its service needs, on its own queue or the SES domain only."
+    error_message = "[R8] Each task role may do only what its service needs, on its own queue or the SES From address and its domain only."
   }
 
   assert {

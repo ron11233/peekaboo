@@ -38,7 +38,10 @@ locals {
   role_arn     = split("/", aws_iam_role.execution.arn)[0]
   account      = split(":", local.role_arn)[4]
   worker_image = "${aws_ecr_repository.worker.repository_url}:${var.api_image_tag}"
-  ses_domain   = regex("@([^\\s<>@]+)>?$", var.ses_from_address)[0]
+  # The From address, and its domain. SES sends as whichever of the two is verified: the domain,
+  # or the address alone (such as a Gmail address while testing, see README, "Email (SES)").
+  ses_address = regex("([^\\s<>@]+@[^\\s<>@]+)>?$", var.ses_from_address)[0]
+  ses_domain  = regex("@([^\\s<>@]+)>?$", var.ses_from_address)[0]
 
   # What a worker needs to take jobs from its queue.
   take_jobs = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
@@ -102,7 +105,7 @@ locals {
         { name = "ALERT_SENDING_PAUSED", value = tostring(var.alert_sending_paused) },
       ]
       actions   = ["ses:SendEmail"]
-      resources = ["arn:aws:ses:${local.region}:${local.account}:identity/${local.ses_domain}"]
+      resources = [for identity in [local.ses_domain, local.ses_address] : "arn:aws:ses:${local.region}:${local.account}:identity/${identity}"]
     }
   }
 }
