@@ -271,7 +271,7 @@ Small unit tests are allowed for tricky pure logic such as address blocking. The
 - An Alert to an address on SES's suppression list counts as sent but never arrives.
 - On AWS, Chromium runs without its sandbox. This must be settled before the address is shared with anyone.
 - Network rules cannot block the ECS task metadata endpoint (`169.254.170.2`) from the workers; only the address checks in the code keep pages from it.
-- RDS changes the database password every 7 days. The API's health check replaces its task, but the services without a health check (scheduler, workers, Alert sender) fail until `infra/env.sh up` is run again.
+- RDS changes the database password every 7 days. Every task's health check then fails and ECS replaces it, so for a few minutes the API and the services can't reach the database.
 
 ### Build order
 Skeleton; core loop; extension; browser worker and email; failures and protection; AWS; load test. Nothing is deployed publicly before the protections are complete. SES needs a verified domain and approval to leave its sandbox. Docker Compose is not currently available on the development machine.
