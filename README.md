@@ -589,11 +589,11 @@ aws configure sso          # name the profile, for example peekaboo
 And each time the sign-in has expired:
 
 ```sh
-export AWS_PROFILE=peekaboo
+export AWS_PROFILE=peekaboo AWS_REGION=eu-north-1
 aws sso login
 ```
 
-`env.sh` uses whatever profile `AWS_PROFILE` names. Before Terraform changes anything, it prints the account ID it is about to use, in your terminal only. Check it.
+`env.sh` uses whatever profile `AWS_PROFILE` names, always in `eu-north-1`; `AWS_REGION` is for the commands you run by hand below. Before Terraform changes anything, it prints the account ID it is about to use, in your terminal only. Check it.
 
 ### Create the state bucket (once)
 
