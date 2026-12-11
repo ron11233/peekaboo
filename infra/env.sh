@@ -71,7 +71,7 @@ tf apply -input=false ${vars[@]+"${vars[@]}"} -var api_image_tag="$tag" -var api
 repository="$(tf output -raw ecr_repository_url)"
 image="$repository:$tag"
 worker_image="${repository%/*}/peekaboo-worker:$tag"
-aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "${repository%%/*}"
+aws ecr get-login-password --region eu-north-1 | docker login --username AWS --password-stdin "${repository%%/*}"
 docker build --platform linux/arm64 --target production -t "$image" "$repo/server"
 docker push "$image"
 docker build --platform linux/arm64 --target production -f "$repo/server/Dockerfile.worker" -t "$worker_image" "$repo/server"

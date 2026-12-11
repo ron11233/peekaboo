@@ -3,7 +3,7 @@
 # infra/env.sh down never removes this bucket.
 
 provider "aws" {
-  region = "us-east-1"
+  region = "eu-north-1"
 
   default_tags {
     tags = {
@@ -55,7 +55,7 @@ resource "local_file" "backend" {
   file_permission = "0644"
   content         = <<-EOT
     bucket = "${aws_s3_bucket.state.bucket}"
-    region = "us-east-1"
+    region = "eu-north-1"
   EOT
 }
 

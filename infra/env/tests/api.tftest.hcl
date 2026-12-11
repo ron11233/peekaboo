@@ -5,10 +5,10 @@
 # The task definitions and the service accept only valid ARNs, which the mock does not make up by
 # itself.
 mock_provider "aws" {
-  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
+  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
   mock_resource "aws_service_discovery_service" {
     defaults = {
-      arn = "arn:aws:servicediscovery:us-east-1:000000000000:service/srv-mock"
+      arn = "arn:aws:servicediscovery:eu-north-1:000000000000:service/srv-mock"
     }
   }
 }
@@ -30,7 +30,7 @@ override_resource {
 override_data {
   target = data.aws_availability_zones.available
   values = {
-    names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    names = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
   }
 }
 
@@ -38,10 +38,10 @@ override_data {
 override_resource {
   target = aws_db_instance.db
   values = {
-    address = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+    address = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
     master_user_secret = [{
       kms_key_id    = "alias/aws/secretsmanager"
-      secret_arn    = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"
+      secret_arn    = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"
       secret_status = "active"
     }]
   }
@@ -195,12 +195,12 @@ run "r6_api_task_definition" {
       {
         NODE_ENV              = "production"
         DATABASE_SSL          = "verify"
-        DATABASE_HOST         = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+        DATABASE_HOST         = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
         DATABASE_PORT         = "5432"
         DATABASE_NAME         = "peekaboo"
         GOOGLE_CLIENT_ID      = "test-client-id.apps.googleusercontent.com"
         FIRST_CHECK_QUEUE_URL = aws_sqs_queue.first_check.url
-        AWS_REGION            = "us-east-1"
+        AWS_REGION            = "eu-north-1"
       }
     )
     error_message = "[R6][R7] The API container must have exactly the listed settings, with NODE_ENV=production."
@@ -210,8 +210,8 @@ run "r6_api_task_definition" {
     condition = (
       { for s in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].secrets : s.name => s.valueFrom } ==
       {
-        DATABASE_USER     = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:username::"
-        DATABASE_PASSWORD = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:password::"
+        DATABASE_USER     = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:username::"
+        DATABASE_PASSWORD = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:password::"
         AUTH_TOKEN_SECRET = aws_secretsmanager_secret.auth_token.arn
       }
     )
@@ -293,14 +293,14 @@ run "r12_migrate_task_definition" {
       {
         NODE_ENV      = "production"
         DATABASE_SSL  = "verify"
-        DATABASE_HOST = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+        DATABASE_HOST = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
         DATABASE_PORT = "5432"
         DATABASE_NAME = "peekaboo"
       } &&
       { for s in jsondecode(aws_ecs_task_definition.migrate.container_definitions)[0].secrets : s.name => s.valueFrom } ==
       {
-        DATABASE_USER     = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:username::"
-        DATABASE_PASSWORD = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:password::"
+        DATABASE_USER     = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:username::"
+        DATABASE_PASSWORD = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:password::"
       }
     )
     error_message = "[R12] The migrate task must have the database settings, over verified SSL."
@@ -388,7 +388,7 @@ run "r9_roles_allow_only_what_is_listed" {
           startswith(a, "ecr:") ? toset(flatten([s.Resource])) == toset([aws_ecr_repository.api.arn]) :
           startswith(a, "secretsmanager:") ? toset(flatten([s.Resource])) == toset([
             aws_secretsmanager_secret.auth_token.arn,
-            "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock",
+            "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock",
           ]) :
           toset(flatten([s.Resource])) == toset(["${aws_cloudwatch_log_group.api.arn}:*"])
         )

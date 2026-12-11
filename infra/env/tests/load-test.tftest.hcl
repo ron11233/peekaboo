@@ -21,27 +21,27 @@
 # load_test_report_task_definition and load_test_log_group_name.
 
 mock_provider "aws" {
-  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
+  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000000:role/mock" } }
-  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:us-east-1:000000000000:service/srv-mock" } }
-  mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:us-east-1:000000000000:peekaboo-alarms" } }
+  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:eu-north-1:000000000000:service/srv-mock" } }
+  mock_resource "aws_sns_topic" { defaults = { arn = "arn:aws:sns:eu-north-1:000000000000:peekaboo-alarms" } }
   mock_data "aws_caller_identity" { defaults = { account_id = "000000000000" } }
 }
 
 override_data {
   target = data.aws_availability_zones.available
   values = {
-    names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    names = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
   }
 }
 
 override_resource {
   target = aws_db_instance.db
   values = {
-    address = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+    address = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
     master_user_secret = [{
       kms_key_id    = "alias/aws/secretsmanager"
-      secret_arn    = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"
+      secret_arn    = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"
       secret_status = "active"
     }]
   }
@@ -153,7 +153,7 @@ run "r2_the_load_shop_is_one_public_task_running_the_shop" {
   assert {
     condition = (
       jsondecode(aws_ecs_task_definition.load_shop[0].container_definitions)[0].logConfiguration.options["awslogs-group"] == aws_cloudwatch_log_group.load_test[0].name &&
-      jsondecode(aws_ecs_task_definition.load_shop[0].container_definitions)[0].logConfiguration.options["awslogs-region"] == "us-east-1"
+      jsondecode(aws_ecs_task_definition.load_shop[0].container_definitions)[0].logConfiguration.options["awslogs-region"] == "eu-north-1"
     )
     error_message = "[#37 R2] The load shop must log to the load test's log group."
   }
@@ -257,7 +257,7 @@ run "r3_seed_and_report_tasks" {
         load-test-seed = {
           NODE_ENV        = "production"
           DATABASE_SSL    = "verify"
-          DATABASE_HOST   = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST   = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT   = "5432"
           DATABASE_NAME   = "peekaboo"
           LOAD_TEST_SEED  = "yes"
@@ -266,7 +266,7 @@ run "r3_seed_and_report_tasks" {
         load-test-report = {
           NODE_ENV      = "production"
           DATABASE_SSL  = "verify"
-          DATABASE_HOST = "peekaboo.mock.us-east-1.rds.amazonaws.com"
+          DATABASE_HOST = "peekaboo.mock.eu-north-1.rds.amazonaws.com"
           DATABASE_PORT = "5432"
           DATABASE_NAME = "peekaboo"
         }
@@ -280,8 +280,8 @@ run "r3_seed_and_report_tasks" {
       for t in aws_ecs_task_definition.load_test :
       { for s in jsondecode(t.container_definitions)[0].secrets : s.name => s.valueFrom } ==
       {
-        DATABASE_USER     = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:username::"
-        DATABASE_PASSWORD = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock:password::"
+        DATABASE_USER     = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:username::"
+        DATABASE_PASSWORD = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock:password::"
       }
     ])
     error_message = "[#37 R3] The seed and report must take only the database user and password, from the RDS secret."
@@ -314,7 +314,7 @@ run "r3_seed_and_report_tasks" {
         for a in flatten([s.Action]) : s.Effect == "Allow" && (
           a == "ecr:GetAuthorizationToken" ? toset(flatten([s.Resource])) == toset(["*"]) :
           contains(["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], a) ? toset(flatten([s.Resource])) == toset([aws_ecr_repository.api.arn]) :
-          a == "secretsmanager:GetSecretValue" ? toset(flatten([s.Resource])) == toset(["arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"]) :
+          a == "secretsmanager:GetSecretValue" ? toset(flatten([s.Resource])) == toset(["arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"]) :
           contains(["logs:CreateLogStream", "logs:PutLogEvents"], a) ? toset(flatten([s.Resource])) == toset(["${aws_cloudwatch_log_group.load_test[0].arn}:*"]) :
           false
         )

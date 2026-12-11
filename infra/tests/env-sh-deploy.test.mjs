@@ -22,9 +22,9 @@ import { fileURLToPath } from 'node:url';
 
 const SCRIPT = fileURLToPath(new URL('../env.sh', import.meta.url));
 const ACCOUNT = '123456789012';
-const REPOSITORY = `${ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/peekaboo-api`;
-const TASK_ARN = `arn:aws:ecs:us-east-1:${ACCOUNT}:task/peekaboo/f00dfeed1234`;
-const API_URL = 'https://abc123xyz.execute-api.us-east-1.amazonaws.com';
+const REPOSITORY = `${ACCOUNT}.dkr.ecr.eu-north-1.amazonaws.com/peekaboo-api`;
+const TASK_ARN = `arn:aws:ecs:eu-north-1:${ACCOUNT}:task/peekaboo/f00dfeed1234`;
+const API_URL = 'https://abc123xyz.execute-api.eu-north-1.amazonaws.com';
 const OUTPUTS = {
   api_url: API_URL,
   ecr_repository_url: REPOSITORY,
@@ -97,7 +97,7 @@ function setup({ tfvars = true, exitCode = 0, failDocker = '' } = {}) {
   writeFileSync(join(infra, 'env', 'main.tf'), '# stand-in\n');
   writeFileSync(join(root, 'server', 'Dockerfile'), 'FROM scratch\n');
   writeFileSync(join(root, '.gitignore'), '.bin/\ncalls.log\nconfig.json\ninfra/backend.hcl\ninfra/env.auto.tfvars\n');
-  writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "us-east-1"\n');
+  writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "eu-north-1"\n');
   if (tfvars) writeFileSync(join(infra, 'env.auto.tfvars'), 'google_client_id = "test.apps.googleusercontent.com"\n');
   git(root, 'init', '-q');
   git(root, 'add', '-A');

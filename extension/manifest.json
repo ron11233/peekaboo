@@ -5,7 +5,7 @@
   "description": "Watch a value on a web page and get an email when it changes.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt59V07uvo4m8+2/QdIppqcxWY+6bqk9AZTidIwrEPx+fjBGwMNd81dSEGNZggsZbE0tIr4WhEj5PUO/qIhpcmDSp/A6jdTgL1w8gU/MRT3dQA4u6ZWFP9cLEd6zjQeXxXR8+/+5WNbyIUrvcZ4QOnAh21D91C2aaIRVm6wzGjlNSXXpPF57kSxV3jXK2O/iuiALqO8ZxtWWypvFmRwqEScXLeWjdcPoNBwkn/qKp5WYYm65FCawfKCKteYIDDcrsc+EqlQu4LHNcYqJmHQz4YG1WLaTRdcdqmOElgZ5SgbI8DFkGpvaQZlZTn3m9agoP635da96KtS24vkoo776r0wIDAQAB",
   "permissions": ["identity", "storage", "activeTab", "scripting"],
-  "host_permissions": ["http://127.0.0.1:3000/*", "https://*.execute-api.us-east-1.amazonaws.com/*"],
+  "host_permissions": ["http://127.0.0.1:3000/*", "https://*.execute-api.eu-north-1.amazonaws.com/*"],
   "web_accessible_resources": [
     { "resources": ["selector.js", "messages.js"], "matches": ["<all_urls>"], "use_dynamic_url": true }
   ],

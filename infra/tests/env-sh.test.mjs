@@ -37,7 +37,7 @@ function setup({ backend = true, failTerraform = '', failAws = false } = {}) {
   mkdirSync(bin);
   copyFileSync(SCRIPT, join(infra, 'env.sh'));
   chmodSync(join(infra, 'env.sh'), 0o755);
-  if (backend) writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "us-east-1"\n');
+  if (backend) writeFileSync(join(infra, 'backend.hcl'), 'bucket = "peekaboo-tfstate-test"\nregion = "eu-north-1"\n');
   const log = join(root, 'calls.log');
   writeFileSync(log, '');
   writeFileSync(

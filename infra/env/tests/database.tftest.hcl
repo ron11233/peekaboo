@@ -2,15 +2,15 @@
 # Nothing is created and no AWS credentials are needed.
 
 mock_provider "aws" {
-  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:us-east-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
+  mock_resource "aws_appautoscaling_policy" { defaults = { arn = "arn:aws:autoscaling:eu-north-1:000000000000:scalingPolicy:mock:resource/ecs/service/peekaboo/mock:policyName/mock" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000000:role/mock" } }
-  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:us-east-1:000000000000:service/srv-mock" } }
+  mock_resource "aws_service_discovery_service" { defaults = { arn = "arn:aws:servicediscovery:eu-north-1:000000000000:service/srv-mock" } }
 }
 
 override_data {
   target = data.aws_availability_zones.available
   values = {
-    names = ["us-east-1a", "us-east-1b", "us-east-1c"]
+    names = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
   }
 }
 
@@ -20,7 +20,7 @@ override_resource {
   values = {
     master_user_secret = [{
       kms_key_id    = "alias/aws/secretsmanager"
-      secret_arn    = "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"
+      secret_arn    = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"
       secret_status = "active"
     }]
   }
@@ -156,7 +156,7 @@ run "r9_outputs_for_later_tickets" {
   }
 
   assert {
-    condition     = output.db_master_user_secret_arn == "arn:aws:secretsmanager:us-east-1:000000000000:secret:rds!db-mock"
+    condition     = output.db_master_user_secret_arn == "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!db-mock"
     error_message = "[R9] The ARN of the master password secret must be output."
   }
 }

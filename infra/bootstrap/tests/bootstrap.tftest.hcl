@@ -62,7 +62,7 @@ run "r4_writes_backend_settings_for_env" {
   }
 
   assert {
-    condition     = strcontains(local_file.backend.content, "region = \"us-east-1\"")
-    error_message = "[R4] backend.hcl must name the region us-east-1."
+    condition     = strcontains(local_file.backend.content, "region = \"eu-north-1\"")
+    error_message = "[R4] backend.hcl must name the region eu-north-1."
   }
 }

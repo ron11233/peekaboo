@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The load test on the deployed environment (ticket #37). See README, "Load test on AWS".
-# Uses the active AWS profile (AWS_PROFILE), in us-east-1. Terraform asks for "yes" before changing
+# Uses the active AWS profile (AWS_PROFILE), in eu-north-1. Terraform asks for "yes" before changing
 # anything.
 #
 #   start      apply with load_test=true: the public load shop. Then checks from this machine that
@@ -38,7 +38,7 @@ state="$state_dir/state"
 
 # No pager: the output goes to this script.
 export AWS_PAGER=""
-aws_() { aws --region us-east-1 "$@"; }
+aws_() { aws --region eu-north-1 "$@"; }
 now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # Unix seconds as a UTC time, with BSD (macOS) or GNU date.
 iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -56,7 +56,7 @@ if [ "$command" = leftovers ]; then
     printf '  %s\n' $left >&2
     exit 1
   fi
-  echo "Nothing left at $checked: no peekaboo ECS cluster, RDS instance or SQS queue in us-east-1."
+  echo "Nothing left at $checked: no peekaboo ECS cluster, RDS instance or SQS queue in eu-north-1."
   exit 0
 fi
 
@@ -135,7 +135,7 @@ case "$command" in
     apply true
     if ! find_shop; then
       echo "The load shop has no running task with a public IP. See its events:" >&2
-      echo "  aws ecs describe-services --region us-east-1 --cluster $cluster --services $shop_service" >&2
+      echo "  aws ecs describe-services --region eu-north-1 --cluster $cluster --services $shop_service" >&2
       exit 1
     fi
     url="http://shop-001.$domain:8080/item/1"
