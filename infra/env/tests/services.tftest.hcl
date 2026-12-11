@@ -581,3 +581,15 @@ run "r10_down_removes_everything" {
     error_message = "[R10] Every service's log group must be managed by Terraform and keep logs 7 days."
   }
 }
+
+run "every_service_checks_a_new_database_connection" {
+  command = apply
+
+  assert {
+    condition = length(aws_ecs_task_definition.service) == 5 && alltrue([
+      for t in aws_ecs_task_definition.service :
+      jsondecode(t.container_definitions)[0].healthCheck.command == ["CMD", "node", "dist/database-check.js"]
+    ])
+    error_message = "Every service must have the health check dist/database-check.js, so that a task with an old database password is replaced."
+  }
+}

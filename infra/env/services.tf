@@ -186,6 +186,15 @@ resource "aws_ecs_task_definition" "service" {
     command     = each.value.command
     environment = concat(local.db_environment, [{ name = "AWS_REGION", value = local.region }], each.value.environment)
     secrets     = local.db_secrets
+    # A new database connection, with the password the task started with. When RDS changes the
+    # password (every 7 days), it fails and ECS replaces the task, which reads the new one.
+    healthCheck = {
+      command     = ["CMD", "node", "dist/database-check.js"]
+      interval    = 60
+      timeout     = 10
+      retries     = 3
+      startPeriod = 60
+    }
     # As `init: true` in compose.yaml: something to pass on signals and reap Chromium's processes.
     linuxParameters = { initProcessEnabled = true }
     logConfiguration = {
