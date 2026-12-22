@@ -57,7 +57,7 @@ async function insertBroken(value) {
   const session = await signIn();
   const watchId = await insertWatch({ status: 'broken', address: ADDRESS, baseline: value, due: null });
   await ownedBy(session, watchId);
-  await sql(`update watches set failure_count = 5, failure_reason = 'page_gone' where ${idOf(watchId)}`);
+  await sql(`update watches set failure_reason = 'page_gone' where ${idOf(watchId)}`);
   const [alertId] = await sql(`with i as (insert into alerts (watch_id, type) values ('${watchId}', 'broken')
     returning id) select id from i`);
   return { watchId, alertId, value, email: session.account.email };

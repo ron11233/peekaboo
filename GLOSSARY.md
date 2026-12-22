@@ -42,3 +42,13 @@ _Avoid_: Dead, disabled
 **Alert**:
 A message telling a **User** that a **Watch** has a **Change** or has become **Broken**.
 _Avoid_: Notification
+
+### Scheduling
+
+**Job**:
+A piece of work the service runs once or on a repeating interval. An **Active** **Watch** has one Job for its **Checks**, and a new **Watch** has a one-off Job for its first **Check**.
+_Avoid_: Schedule, cron, task
+
+**Execution**:
+One run of a **Job** at its due time. Each **Check** comes from one Execution, which is tried again after a **Failure** until the **Watch** is **Broken**.
+_Avoid_: Run, attempt, instance

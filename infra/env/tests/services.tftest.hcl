@@ -239,6 +239,7 @@ run "r4_settings_of_each_service" {
           DATABASE_PORT           = "5432"
           DATABASE_NAME           = "peekaboo"
           AWS_REGION              = "eu-north-1"
+          FIRST_CHECK_QUEUE_URL   = aws_sqs_queue.first_check.url
           PLAIN_CHECK_QUEUE_URL   = aws_sqs_queue.plain_check.url
           BROWSER_CHECK_QUEUE_URL = aws_sqs_queue.browser_check.url
         }
@@ -464,7 +465,7 @@ run "r8_task_roles_allow_only_what_each_service_needs" {
         scheduler = [{
           effect   = "Allow"
           actions  = toset(["sqs:SendMessage"])
-          resource = toset([aws_sqs_queue.plain_check.arn, aws_sqs_queue.browser_check.arn])
+          resource = toset([aws_sqs_queue.first_check.arn, aws_sqs_queue.plain_check.arn, aws_sqs_queue.browser_check.arn])
         }]
         plain-check-worker = [{
           effect   = "Allow"

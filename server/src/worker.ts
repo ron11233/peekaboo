@@ -1,23 +1,23 @@
-import { Logger, Module } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { Logger } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { DatabaseModule } from './database/database-module.js';
 import { BrowserPageReader } from './first-check/browser-page-reader.js';
 import { browserRestartProvider } from './first-check/browser-restart-settings.js';
-import { FirstCheckQueue } from './first-check/first-check-queue.js';
-import { FirstCheckQueueModule } from './first-check/first-check-queue.module.js';
-import { FirstCheckService } from './first-check/first-check.service.js';
-import { runWorkerLoop } from './queue/worker-loop.js';
+import { runJobWorker } from './jobs/run-job-worker.js';
+import { TASK_HANDLERS } from './jobs/task.js';
+import { FirstCheckTask } from './tasks/first-check.task.js';
 import { Watch } from './watches/watch.entity.js';
 
-@Module({
-  imports: [DatabaseModule, TypeOrmModule.forFeature([Watch]), FirstCheckQueueModule.register()],
-  providers: [FirstCheckService, BrowserPageReader, browserRestartProvider()],
-})
-class WorkerModule {}
-
-// No HTTP server: the worker only takes jobs from the queue, one at a time.
-const app = await NestFactory.createApplicationContext(WorkerModule);
-const firstCheck = app.get(FirstCheckService);
-await runWorkerLoop(app.get(FirstCheckQueue), (body) => firstCheck.handle(body), new Logger('Worker'));
-await app.close();
+// The first-check pool: runs the first-check executions, with a browser if needed.
+await runJobWorker(
+  'first-check',
+  {
+    imports: [TypeOrmModule.forFeature([Watch])],
+    providers: [
+      BrowserPageReader,
+      browserRestartProvider(),
+      FirstCheckTask,
+      { provide: TASK_HANDLERS, inject: [FirstCheckTask], useFactory: (task: FirstCheckTask) => [task] },
+    ],
+  },
+  new Logger('Worker'),
+);

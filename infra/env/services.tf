@@ -49,6 +49,8 @@ locals {
   # For each service: its image, command, size, security group, its own settings besides the
   # database's, and what its task role allows.
   services = {
+    # The scheduler sends executions to every queue, the first-check queue included (an execution
+    # that the API could not send, or one left by the migration to the job scheduler).
     scheduler = {
       image          = local.api_image
       command        = ["node", "dist/scheduler.js"]
@@ -56,11 +58,12 @@ locals {
       memory         = 512
       security_group = aws_security_group.app.id
       environment = [
+        { name = "FIRST_CHECK_QUEUE_URL", value = aws_sqs_queue.first_check.url },
         { name = "PLAIN_CHECK_QUEUE_URL", value = aws_sqs_queue.plain_check.url },
         { name = "BROWSER_CHECK_QUEUE_URL", value = aws_sqs_queue.browser_check.url },
       ]
       actions   = ["sqs:SendMessage"]
-      resources = [aws_sqs_queue.plain_check.arn, aws_sqs_queue.browser_check.arn]
+      resources = [aws_sqs_queue.first_check.arn, aws_sqs_queue.plain_check.arn, aws_sqs_queue.browser_check.arn]
     }
     # SendMessage for the second look, which goes back to the worker's own queue.
     plain-check-worker = {

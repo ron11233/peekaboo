@@ -26,8 +26,8 @@ import {
 import { closeQueueClient, html, setPage, watchRow } from './first-check-helpers.mjs';
 import { cleanup, logs, sleep, sql, waitFor } from './helpers.mjs';
 import {
-  checksOf, clearSchedulerRecord, closeSchedulerQueueClient, idOf, insertWatch, runSchedulerOk, sendPlainJob,
-  waitForPlainQueueEmpty,
+  checksOf, clearSchedulerRecord, closeSchedulerQueueClient, executionFor, idOf, insertWatch, runSchedulerOk,
+  sendPlainJob, setDue, waitForPlainQueueEmpty, watchOfMessage,
 } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -38,10 +38,11 @@ after(async () => {
   await cleanup();
 });
 
-// The database refuses to note that a Check of this Watch was used: the second statement of a save.
+// The database refuses to note on the Watch's job that a result was recorded: the first statement of
+// a save after the Check.
 const savingACheck = (id) => ({
-  table: 'watches', event: 'update',
-  when: `new.id = '${id}' and new.last_used_due_at is distinct from old.last_used_due_at`,
+  table: 'jobs', event: 'update',
+  when: `new.params @> jsonb_build_object('watchId', '${id}'::text) and new.last_run_at is distinct from old.last_run_at`,
 });
 const insertingACheck = (id, times) => ({ table: 'checks', event: 'insert', when: `new.watch_id = '${id}'`, times });
 
@@ -72,7 +73,7 @@ test('[R1][R2][R11] a scheduled Check hit by our own error saves nothing, is tri
       assert.equal(await requestCount(page), TRIES, 'the set-aside job was delivered again');
       assert.equal(await jobCount(PLAIN), 0);
       const dead = await deadJobs(PLAIN);
-      assert.deepEqual(dead.map((job) => job.watchId), [id]);
+      assert.deepEqual(await Promise.all(dead.map(watchOfMessage)), [id]);
       await assertNothingSaved(id, before);
       assert.equal(before.status, 'active');
       assert.equal(before.failure_count, 2);
@@ -82,7 +83,7 @@ test('[R1][R2][R11] a scheduled Check hit by our own error saves nothing, is tri
     });
     // The next interval, with the error gone.
     await showValue(page, 'old');
-    await sql(`update watches set next_due_at = now() - interval '1 minute' where ${idOf(id)}`);
+    await setDue(id, `now() - interval '1 minute'`);
     await clearSchedulerRecord();
     await runSchedulerOk();
     // The scheduler delays a job by up to 59 seconds.
@@ -117,12 +118,12 @@ test('[R1][R2][R5] our own error on a second look saves no Check, Change or Aler
   await withShortWait(PLAIN, async () => {
     // Refusing the Alert, the last step, so that the Check and the Change before it must be undone.
     await withRefusedSave({ table: 'alerts', event: 'insert', when: `new.watch_id = '${id}'` }, async () => {
-      const before = await watchRow(id);
       const job = await freshJob(id);
+      const before = await watchRow(id);
       await sendPlainJob(job);
       await waitForDeadLetter(PLAIN);
       assert.equal(await requestCount(page), 1 + TRIES, 'not one first look and 4 tries of the second');
-      assert.deepEqual(await deadJobs(PLAIN), [{ ...job, secondLook: true }]);
+      assert.deepEqual(await deadJobs(PLAIN), [{ ...job, step: 2 }]);
       await assertNothingSaved(id, before);
     });
   });
@@ -151,7 +152,7 @@ test('[R9] a malformed job is still dropped with a warning, not dead-lettered', 
     const warnings = async () => (await logs('check-worker')).split('\n').filter((line) => line.includes('WARN')).length;
     const before = await warnings();
     await sendPlainJob('not a job');
-    await sendPlainJob({ watchId: 'not-an-id', dueAt: await timeText('now()') });
+    await sendPlainJob({ executionId: 'not-an-id', attempt: 1 });
     await waitFor('two warnings', async () => (await warnings()) >= before + 2, 45_000);
     await waitForPlainQueueEmpty(45_000);
     await pastAnotherTry();
@@ -166,8 +167,9 @@ test('[R10] a first look that is late by the time it is redelivered is skipped a
   // Late 8 seconds from now: the first delivery is in time, the next one, 12 seconds later, is not.
   await withShortWait(PLAIN, async () => {
     await withRefusedSave(insertingACheck(id), async (tried) => {
+      const job = await executionFor(id, `now() - interval '15 minutes' + interval '8 seconds'`);
       const before = await watchRow(id);
-      await sendPlainJob({ watchId: id, dueAt: await timeText(`now() - interval '15 minutes' + interval '8 seconds'`) });
+      await sendPlainJob(job);
       await waitFor('the first try', async () => (await tried()) === 1, 30_000);
       await waitForPlainQueueEmpty(45_000);
       assert.equal(await requestCount(page), 1, 'the late job read the page');
@@ -200,8 +202,8 @@ test('[R14][R1][R2] an error of the reader that is not a page problem saves no F
   const id = await insertWatch({ address: NOT_AN_ADDRESS, baseline: 'old' });
   await setFailureCount(id, 2);
   await withShortWait(PLAIN, async () => {
-    const before = await watchRow(id);
     const job = await freshJob(id);
+    const before = await watchRow(id);
     await sendPlainJob(job);
     await waitForDeadLetter(PLAIN);
     assert.deepEqual(await deadJobs(PLAIN), [job]);

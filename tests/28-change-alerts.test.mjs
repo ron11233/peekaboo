@@ -31,8 +31,7 @@ import {
   cleanup, compose, composeOk, inspect, logs, sleep, sql, trySql, waitFor, withSettings,
 } from './helpers.mjs';
 import {
-  checksOf, closeSchedulerQueueClient, dueText, idOf, insertWatch, plainQueueCounts, sendPlainJob,
-  waitForPlainQueueEmpty,
+  checksOf, closeSchedulerQueueClient, executionFor, idOf, insertWatch, nextStepOf, plainQueueCounts, sendPlainJob, waitForPlainQueueEmpty,
 } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -50,9 +49,10 @@ async function watchShowing(value, baseline) {
   await ownedBy(session, id);
   return { id, page, email: session.account.email };
 }
-const jobFor = async (id) => ({ watchId: id, dueAt: await dueText(id) });
+// The message of the Watch's planned execution, or of a new one due now.
+const jobFor = (id) => executionFor(id);
 // The second look decides, so that a Change is recorded at once.
-const secondJobFor = async (id) => ({ ...(await jobFor(id)), secondLook: true });
+const secondJobFor = async (id) => nextStepOf(await jobFor(id));
 
 const checksAfter = (id, count = 1, timeout = 60_000) =>
   waitFor(`${count} Check(s) of ${id}`, async () => (await checksOf(id)).length >= count, timeout);

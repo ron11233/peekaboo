@@ -3,15 +3,19 @@
 // worker and send plain-check jobs themselves.
 //
 // What the tests expect, besides what earlier tickets built:
-//   watches.failure_count   how many Failures in a row, 0 at first
+//   failure count           how many Failures in a row, from the attempt of the page-check job's
+//                           latest execution (failuresOfJob in first-check-helpers.mjs)
 //   watches.failure_reason  of an Active Watch: null; of a Broken one: the reason of the 5th Failure
 //   alerts                  type 'broken' with a null change_id, at most one per Watch
 import assert from 'node:assert/strict';
 import { purgePlainQueue, quietStack } from './alert-helpers.mjs';
-import { PLAIN_POLL_LEFTOVER, html, setPage, shopRequests, watchRow, withShop } from './first-check-helpers.mjs';
+import {
+  PLAIN_POLL_LEFTOVER, failuresOfJob, html, setPage, shopRequests, watchRow, withShop,
+} from './first-check-helpers.mjs';
 import { composeOk, sleep, sql, waitFor, withSettings } from './helpers.mjs';
 import {
-  checksOf, idOf, insertWatch, resetState, sendPlainJob, waitForPlainQueueEmpty,
+  checksOf, executionFor, idOf, insertWatch, jobIdOf, nextStepOf, plannedOf, resetState, sendPlainJob, setDue,
+  waitForPlainQueueEmpty,
 } from './scheduler-helpers.mjs';
 
 export const RETRIES = 'CHECK_RETRY_DELAYS_SECONDS';
@@ -111,9 +115,10 @@ export async function brokenPageWatch(reason = 'element_not_found', options = {}
 // A time as the database writes it, with microseconds.
 export const timeText = async (expression) => (await sql(`select to_json(${expression}) #>> '{}'`))[0];
 
-// A job that is newer than every job made before it, and not late.
-export const freshJob = async (id) => ({ watchId: id, dueAt: await timeText('clock_timestamp()') });
-export const secondOf = (job) => ({ ...job, secondLook: true });
+// The message of an execution that is newer than every one made before it, and not late: the
+// Watch's planned execution (a retry, for example), due now.
+export const freshJob = (id) => executionFor(id, 'clock_timestamp()');
+export const secondOf = nextStepOf;
 
 // Sends the job and waits until nothing is left on the queue, a second look included.
 export async function deliver(job) {
@@ -123,8 +128,16 @@ export async function deliver(job) {
 
 // Results -------------------------------------------------------------------------------------------
 
-export const setFailureCount = (id, count) => sql(`update watches set failure_count = ${count} where ${idOf(id)}`);
-export const failureCount = async (id) => (await watchRow(id)).failure_count;
+// Makes the Watch's planned execution the retry after `count` Failures in a row.
+// Sets the Failures in a row on the Watch's planned execution, planning one due now if it has none.
+export async function setFailureCount(id, count) {
+  const [planned] = await sql(`select ${plannedOf(id)}`);
+  if (!planned) await setDue(id, 'clock_timestamp()');
+  await sql(`update job_executions set attempt = ${count + 1}, status = '${count > 0 ? 'retrying' : 'pending'}'
+    where id = ${plannedOf(id)}`);
+}
+// The Failures in a row (see failuresOfJob).
+export const failureCount = async (id) => Number((await sql(`select ${failuresOfJob(jobIdOf(id))}`))[0]);
 export const reasonsOf = async (id) => (await checksOf(id)).map((check) => [check.result, check.failure_reason]);
 export const changesOf = async (id) =>
   (await sql(`select row_to_json(c) from changes c where watch_id = '${id}' order by created_at`))
@@ -132,14 +145,15 @@ export const changesOf = async (id) =>
 
 // The columns of a Watch that a Check must not touch unless it says so.
 export async function valuesOf(id) {
-  const { status, baseline, observed_value, failure_reason, next_due_at } = await watchRow(id);
+  const { status, baseline, observed_value, failure_reason } = await watchRow(id);
+  const [next_due_at = null] = await sql(`select to_json(scheduled_at) #>> '{}' from job_executions where id = ${plannedOf(id)}`);
   return { status, baseline, observed_value, failure_reason, next_due_at };
 }
 
 // How many seconds from now, by the database's clock, the Watch is due.
 export async function secondsUntilNextDue(id) {
   const [seconds] = await sql(
-    `select extract(epoch from next_due_at - clock_timestamp()) from watches where ${idOf(id)}`);
+    `select extract(epoch from scheduled_at - clock_timestamp()) from job_executions where id = ${plannedOf(id)}`);
   assert.ok(seconds, 'the Watch has no next due time');
   return Number(seconds);
 }
@@ -151,7 +165,7 @@ export async function assertDueIn(id, wait, message) {
 
 // Gives the Watch a next due time that no retry wait matches, so that a test can see it replaced.
 export const farDue = (id) =>
-  sql(`update watches set next_due_at = now() + interval '3 days' where ${idOf(id)}`);
+  sql(`update job_executions set scheduled_at = now() + interval '3 days' where id = ${plannedOf(id)}`);
 
 // One Failure of the Watch, whose page must already give `reason`: one more "failed" Check.
 export async function fail(id, reason = 'element_not_found') {

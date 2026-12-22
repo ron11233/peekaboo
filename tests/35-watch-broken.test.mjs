@@ -1,5 +1,5 @@
 // Failures are retried after longer waits, and the fifth in a row makes the Watch Broken (ticket #17).
-// Tests that need earlier Failures either make them or set watches.failure_count with SQL.
+// Tests that need earlier Failures either make them or set the attempt of the planned execution with SQL.
 //
 // R6  after Failures 1 to 4 the Watch is due 15 min, 1 h, 4 h and 12 h after the save, by database
 //     time, instead of when the scheduler had set
@@ -22,11 +22,11 @@ import {
   failureCount, farDue, freshJob, freshWorker, requestCount, reasonsOf, secondOf, secondsUntilNextDue,
   setFailureCount, showValue, stopCheckWorker, timeText, valuesOf, watchShowing, workerRefused,
 } from './failure-helpers.mjs';
-import { closeQueueClient, getWatch, watchRow } from './first-check-helpers.mjs';
+import { closeQueueClient, getWatch, watchRow, watchView } from './first-check-helpers.mjs';
 import { cleanup, inspect, logs, sleep, sql, trySql, waitFor } from './helpers.mjs';
 import {
-  ago, checksOf, clearSchedulerRecord, closeSchedulerQueueClient, dueText, idOf, insertWatch, plainQueueCounts,
-  resetState, runSchedulerOk, sendPlainJob, takeJobs, waitForPlainQueueEmpty,
+  ago, checksOf, clearSchedulerRecord, closeSchedulerQueueClient, dueText, executionFor, idOf, insertWatch, plainQueueCounts, setDue,
+  resetState, runSchedulerOk, sendPlainJob, takeJobs, waitForPlainQueueEmpty, watchOfMessage,
 } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -85,7 +85,7 @@ test('[R6] the wait is counted from the save, not from the due time of the job',
   await freshWorker();
   const { id } = await brokenPageWatch();
   await farDue(id);
-  await deliver({ watchId: id, dueAt: await timeText(`now() - interval '10 minutes'`) });
+  await deliver(await executionFor(id, `now() - interval '10 minutes'`));
   await assertDueIn(id, 900, 'a job 10 minutes old');
 });
 
@@ -99,14 +99,14 @@ test('[R6][R11] the retry replaces the due time the scheduler set, and after a s
   await assertDueIn(id, 900, 'after the Failure');
 
   await showValue(page, 'old');
-  await sql(`update watches set next_due_at = ${ago('5 minutes', 654321)} where ${idOf(id)}`);
+  await setDue(id, ago('5 minutes', 654321));
   const due = await dueText(id);
   await clearSchedulerRecord();
   await runSchedulerOk();
   await waitFor('the success', async () => (await checksOf(id)).length === 2, 90_000);
   await waitForPlainQueueEmpty();
   assert.equal(await failureCount(id), 0);
-  const [onGrid] = await sql(`select next_due_at = '${due}'::timestamptz + interval '15 minutes' from watches where ${idOf(id)}`);
+  const [onGrid] = await sql(`select next_due_at = '${due}'::timestamptz + interval '15 minutes' from (${watchView(idOf(id))}) v`);
   assert.equal(onGrid, 't', 'the success moved the next due time');
 });
 
@@ -202,8 +202,8 @@ test('[R10] when the Broken Alert cannot be saved, nothing is saved and the job 
   await freshWorker();
   const { id } = await brokenPageWatch('page_gone');
   await setFailureCount(id, 4);
-  const before = await watchRow(id);
   const job = await freshJob(id);
+  const before = await watchRow(id);
   await sql(`create function zz_refuse() returns trigger language plpgsql as $$ begin raise exception 'zz refused alert'; end $$;
     create trigger zz_refuse before insert on alerts for each row execute function zz_refuse()`);
   try {
@@ -303,7 +303,7 @@ test('[R15] after the 5th Failure the scheduler sends no job for the Watch, and 
   const active = await insertWatch();
   await clearSchedulerRecord();
   await runSchedulerOk();
-  assert.deepEqual((await takeJobs()).map((body) => JSON.parse(body).watchId), [active]);
+  assert.deepEqual(await Promise.all((await takeJobs()).map((body) => watchOfMessage(JSON.parse(body)))), [active]);
 });
 
 test('[R15] a Watch that became Broken cannot be confirmed, and deleting it erases its Checks and Alert', async () => {

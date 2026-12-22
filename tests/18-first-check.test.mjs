@@ -80,7 +80,7 @@ test('[R11] the one-command start runs the worker and has the first-check queue 
   assert.equal(attributes.VisibilityTimeout, '120');
 });
 
-test('[R1][R11] with the worker stopped, a new Watch is already Pending in the database when exactly one {"watchId"} job is on first-check, and starting the worker gives it a value', async () => {
+test('[R1][R11] with the worker stopped, a new Watch is already Pending in the database when exactly one {"executionId","attempt"} job of its first-check job is on first-check, and starting the worker gives it a value', async () => {
   await started();
   const session = await newSession();
   const shop = await setPage(html('<span id="t">19.99 EUR</span>'));
@@ -89,7 +89,11 @@ test('[R1][R11] with the worker stopped, a new Watch is already Pending in the d
     id = await createWatchOn(session, shop.address);
     // The queue held nothing before, so it now holds exactly the job of this Watch.
     assert.deepEqual(await queueCounts(), { waiting: 1, inFlight: 0, delayed: 0 });
-    assert.deepEqual((await peekJobBodies()).map((body) => JSON.parse(body)), [{ watchId: id }]);
+    const [job] = (await peekJobBodies()).map((body) => JSON.parse(body));
+    assert.deepEqual(Object.keys(job).sort(), ['attempt', 'executionId']);
+    assert.equal(job.attempt, 1);
+    assert.deepEqual(await sql(`select j.task_id || ' ' || (j.params ->> 'watchId') || ' ' || e.status
+      from job_executions e join jobs j on j.id = e.job_id where e.id = '${job.executionId}'`), [`first-check ${id} queued`]);
     const row = await watchRow(id);
     assert.ok(row, 'the job is on the queue before the Watch is saved');
     assert.equal(row.status, 'pending');

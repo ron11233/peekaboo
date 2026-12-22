@@ -41,8 +41,9 @@ import {
 } from './browser-helpers.mjs';
 import { closeDeadLetterClient } from './dead-letter-helpers.mjs';
 import {
-  FAKE_SHOP_FILE, closeQueueClient, html, newSession, waitForQueueEmpty, watchRow,
+  FAKE_SHOP_FILE, closeQueueClient, html, newSession, waitForQueueEmpty, watchRow, watchView,
 } from './first-check-helpers.mjs';
+import { setFailureCount } from './failure-helpers.mjs';
 import { composeOk, down, logs, path, runOk, sql, waitFor, waitForHealth, withSettings } from './helpers.mjs';
 import { checksOf, closeSchedulerQueueClient } from './scheduler-helpers.mjs';
 
@@ -500,7 +501,7 @@ test('[R12] a fault in the proxy itself, over HTTP or HTTPS, is an error of our 
 // Scheduled Checks ---------------------------------------------------------------------------------
 
 const dueIn = async (id) =>
-  Number((await sql(`select extract(epoch from next_due_at - now()) from watches where id = '${id}'`))[0]);
+  Number((await sql(`select extract(epoch from next_due_at - now()) from (${watchView(`id = '${id}'`)}) v`))[0]);
 
 // One scheduled Check of each Watch, [name, method, address, reason].
 async function checkOnce(cases) {
@@ -561,7 +562,7 @@ test('[R5][R18] the 5th address_not_allowed in a row makes the Watch Broken, and
   await started();
   const baseline = `last value ${randomUUID()}`;
   const id = await insertMethodWatch('plain', { address: `http://${internalIp}:8080/broken`, baseline });
-  await sql(`update watches set failure_count = 4 where id = '${id}'`);
+  await setFailureCount(id, 4);
   await sendTo(PLAIN, await jobFor(id));
   await waitForEmpty(PLAIN);
   assert.equal((await checksOf(id)).length, 1);

@@ -28,8 +28,9 @@ import {
 import { closeDeadLetterClient, jobCount } from './dead-letter-helpers.mjs';
 import { closeQueueClient, html, setPage, shopRequests, watchRow } from './first-check-helpers.mjs';
 import { cleanup, composeOk, inspect, path, sql, waitFor } from './helpers.mjs';
+import { setFailureCount } from './failure-helpers.mjs';
 import {
-  checksOf, closeSchedulerQueueClient, idOf, insertWatch, runSchedulerOk,
+  checksOf, closeSchedulerQueueClient, executionFor, idOf, insertWatch, runSchedulerOk,
 } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -161,7 +162,7 @@ test('[R13][R18] a missing element is a Failure each time; the 5th makes the Wat
 test('[R13] a successful browser Check resets the count of Failures', async () => {
   await fresh();
   const { id } = await browserWatch('old');
-  await sql(`update watches set failure_count = 4 where ${idOf(id)}`);
+  await setFailureCount(id, 4);
   await deliver(await jobFor(id));
   assert.deepEqual(await resultsOf(id), [['unchanged', 'old', null]]);
   assert.equal((await watchRow(id)).failure_count, 0);
@@ -171,8 +172,7 @@ test('[R13] a late first look is skipped without reading, and a job delivered tw
   await fresh();
   const late = await browserWatch('new');
   const twice = await browserWatch('new');
-  const [dueAt] = await sql(`select to_json(now() - interval '16 minutes') #>> '{}'`);
-  await sendTo(BROWSER, { watchId: late.id, dueAt });
+  await sendTo(BROWSER, await executionFor(late.id, `now() - interval '16 minutes'`));
   const job = await jobFor(twice.id);
   await sendTo(BROWSER, job);
   await sendTo(BROWSER, job);
@@ -194,10 +194,12 @@ test('[R17][R16] each check worker drops a job for a Watch of the other method w
 
   for (const [queue, service, dropped] of [[PLAIN, 'check-worker', [browser]], [BROWSER, BROWSER_WORKER, [plain, none]]]) {
     const before = await warningCount(service);
+    const jobs = [];
+    for (const id of dropped) jobs.push(await jobFor(id));
     const rows = [];
     for (const id of dropped) rows.push(await watchRow(id));
     const loads = (await shopRequests(page.path)).length;
-    for (const id of dropped) await deliver(await jobFor(id), queue);
+    for (const job of jobs) await deliver(job, queue);
     for (const [index, id] of dropped.entries()) {
       assert.deepEqual(await checksOf(id), [], `${service} recorded a Check of a Watch of the other method`);
       assert.deepEqual(await watchRow(id), rows[index]);

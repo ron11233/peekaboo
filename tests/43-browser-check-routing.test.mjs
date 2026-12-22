@@ -20,7 +20,8 @@ import { attributesOf, closeDeadLetterClient } from './dead-letter-helpers.mjs';
 import { closeQueueClient, watchRow } from './first-check-helpers.mjs';
 import { cleanup, composeOk, waitFor, withSettings } from './helpers.mjs';
 import {
-  ago, clearSchedulerRecord, closeSchedulerQueueClient, dueText, resetState, runScheduler, runSchedulerOk,
+  ago, clearSchedulerRecord, closeSchedulerQueueClient, dueText, executionDue, resetState, runScheduler,
+  plannedIdOf, runSchedulerOk, watchOfMessage,
 } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -45,9 +46,12 @@ async function fresh() {
   await purge(BROWSER);
 }
 
-const idsOn = async (queue) => (await takeFrom(queue)).map((job) => job.watchId).sort();
+// The Watches of the jobs on the queue, taking them off it.
+const idsOn = async (queue) => (await Promise.all((await takeFrom(queue)).map(watchOfMessage))).sort();
 
 // `count` due Watches of one method, from `oldest` minutes ago on, a second apart.
+// Due times off the 15 minute grid of now, so that the next execution of a sent Watch is planned
+// beyond the scheduler's look-ahead and is not sent in the same run.
 async function dueWatches(method, count, oldest) {
   const ids = [];
   for (let n = 0; n < count; n += 1) {
@@ -96,7 +100,10 @@ test('[R1][R16] a due browser Watch gets its job on browser-check; a plain one, 
   const browserDue = await dueText(browser);
   await runSchedulerOk();
   const browserJobs = await takeFrom(BROWSER);
-  assert.deepEqual(browserJobs, [{ watchId: browser, dueAt: browserDue }]);
+  assert.equal(browserJobs.length, 1);
+  assert.deepEqual(Object.keys(browserJobs[0]).sort(), ['attempt', 'executionId']);
+  assert.equal(await watchOfMessage(browserJobs[0]), browser);
+  assert.equal(await executionDue(browserJobs[0].executionId), browserDue);
   assert.deepEqual(await idsOn(PLAIN), [plain, none].sort());
   const methods = [];
   for (const id of [browser, plain, none]) methods.push((await watchRow(id)).reading_method);
@@ -134,18 +141,20 @@ test('[R19] with browser-check unreachable, plain Watches are still sent, later 
   await fresh();
   // The first batch of 10 is: 1 browser Watch and the 9 oldest plain ones. It is the only browser
   // send of that batch, which is enough to count the queue as broken.
-  const [first] = await dueWatches('browser', 1, 60);
-  const plain = await dueWatches('plain', 12, 50);
-  const later = await dueWatches('browser', 3, 30);
-  const newestPlain = await dueWatches(null, 2, 10);
+  const [first] = await dueWatches('browser', 1, 52);
+  const plain = await dueWatches('plain', 12, 47);
+  const later = await dueWatches('browser', 3, 37);
+  const newestPlain = await dueWatches(null, 2, 22);
   const browser = [first, ...later];
   const browserBefore = await duesOf(browser);
   const plainBefore = await duesOf([...plain, ...newestPlain]);
+  // The log names executions.
+  const [firstExecution, ...laterExecutions] = await Promise.all(browser.map(plannedIdOf));
   const output = await runWith(BROKEN_BROWSER);
   await assertSentAndMoved(PLAIN, [...plain, ...newestPlain], plainBefore, 'browser-check broken');
   assert.deepEqual(await duesOf(browser), browserBefore, 'a due time moved although nothing was sent');
-  assert.ok(output.includes(first), 'the failed send is not in the log');
-  for (const id of later) assert.ok(!output.includes(id), 'a later batch tried the broken queue again');
+  assert.ok(output.includes(firstExecution), 'the failed send is not in the log');
+  for (const id of laterExecutions) assert.ok(!output.includes(id), 'a later batch tried the broken queue again');
   await clearSchedulerRecord();
   await runSchedulerOk();
   await assertSentAndMoved(BROWSER, browser, browserBefore, 'the next run');
@@ -153,15 +162,16 @@ test('[R19] with browser-check unreachable, plain Watches are still sent, later 
 
 test('[R19] with plain-check unreachable, browser Watches are still sent, also those after more than a batch of plain ones', async () => {
   await fresh();
-  const plain = await dueWatches('plain', 15, 60);
-  const browser = await dueWatches('browser', 12, 30);
+  const plain = await dueWatches('plain', 15, 52);
+  const browser = await dueWatches('browser', 12, 37);
   const plainBefore = await duesOf(plain);
   const browserBefore = await duesOf(browser);
+  const plainExecutions = await Promise.all(plain.map(plannedIdOf));
   const output = await runWith(BROKEN_PLAIN);
   await assertSentAndMoved(BROWSER, browser, browserBefore, 'plain-check broken');
   assert.deepEqual(await duesOf(plain), plainBefore, 'a due time moved although nothing was sent');
   assert.deepEqual(await idsOn(PLAIN), []);
-  const tried = plain.filter((id) => output.includes(id));
+  const tried = plainExecutions.filter((id) => output.includes(id));
   assert.equal(tried.length, 10, 'not exactly the first batch tried the broken queue');
 });
 
@@ -169,8 +179,8 @@ test('[R19] a browser-check queue that never answers does not stop the plain Wat
   await fresh();
   const hanging = await setAnswers([{ hang: true }]);
   // Eight sends of 5 seconds each: longer than the database lets a transaction be idle (30 s).
-  const browser = await dueWatches('browser', 8, 60);
-  const plain = await dueWatches('plain', 2, 30);
+  const browser = await dueWatches('browser', 8, 52);
+  const plain = await dueWatches('plain', 2, 37);
   const browserBefore = await duesOf(browser);
   const plainBefore = await duesOf(plain);
   // With no endpoint, each queue is reached at its own address.
@@ -184,8 +194,8 @@ test('[R19] a browser-check queue that never answers does not stop the plain Wat
 test('[R19] sends that each run into the 5 s limit, for longer than the database lets a transaction be idle, do not lose the plain Watches', async () => {
   await fresh();
   const hanging = await setAnswers([{ hang: true }], '');
-  const browser = await dueWatches('browser', 8, 60);
-  const plain = await dueWatches('plain', 2, 30);
+  const browser = await dueWatches('browser', 8, 52);
+  const plain = await dueWatches('plain', 2, 37);
   const browserBefore = await duesOf(browser);
   const plainBefore = await duesOf(plain);
   const began = Date.now();
@@ -200,8 +210,8 @@ test('[R19] a whole batch of hanging browser sends does not lose the plain Watch
   await fresh();
   const hanging = await setAnswers([{ hang: true }], '');
   // The first batch holds browser Watches only, and its 10 sends take about 50 s.
-  const browser = await dueWatches('browser', 10, 60);
-  const plain = await dueWatches('plain', 2, 30);
+  const browser = await dueWatches('browser', 10, 52);
+  const plain = await dueWatches('plain', 2, 37);
   const browserBefore = await duesOf(browser);
   const plainBefore = await duesOf(plain);
   await runWith({ SQS_ENDPOINT: null, BROWSER_CHECK_QUEUE_URL: hanging.address });

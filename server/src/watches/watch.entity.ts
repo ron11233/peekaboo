@@ -17,10 +17,8 @@ export type WatchStatus = 'pending' | 'active' | 'broken';
 // How the page of a Watch is read.
 export type ReadingMethod = 'plain' | 'browser';
 
-// What a User asked to watch on a page. Later tickets add their own columns.
+// What a User asked to watch on a page. When it is checked is up to its jobs (see jobs/).
 @Entity('watches')
-// The scheduler looks for due Active Watches.
-@Index('IDX_watches_active_due', ['nextDueAt'], { where: `"status" = 'active'` })
 // The scheduler deletes Pending Watches created more than 24 hours ago.
 @Index('IDX_watches_pending_created', ['createdAt'], { where: `"status" = 'pending'` })
 @Check(`"status" IN ('pending', 'active', 'broken')`)
@@ -78,19 +76,6 @@ export class Watch {
   // When the User confirmed the first Baseline. Null while the Watch is Pending.
   @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
   confirmedAt!: Date | null;
-
-  // When the next Check is due. Null while the Watch is Pending, and once it is Broken.
-  @Column({ name: 'next_due_at', type: 'timestamptz', nullable: true })
-  nextDueAt!: Date | null;
-
-  // The due time of the newest job whose Check was recorded: an older or equal one is ignored.
-  // Written and compared with SQL, so that it keeps its microseconds.
-  @Column({ name: 'last_used_due_at', type: 'timestamptz', nullable: true })
-  lastUsedDueAt!: Date | null;
-
-  // How many Failures in a row. The 5th makes the Watch Broken.
-  @Column({ name: 'failure_count', type: 'integer', default: 0 })
-  failureCount!: number;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

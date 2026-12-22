@@ -24,9 +24,10 @@ import {
   TRIES, assertNothingDead, closeDeadLetterClient, deadJobs, jobCount, waitForDeadLetter, withShortWait,
 } from './dead-letter-helpers.mjs';
 import {
-  LONG_POLL_LEFTOVER, PLAIN_POLL_LEFTOVER, closeQueueClient, html, waitForQueueEmpty, watchRow,
+  LONG_POLL_LEFTOVER, PLAIN_POLL_LEFTOVER, closeQueueClient, html, waitForQueueEmpty, watchRow, watchView,
 } from './first-check-helpers.mjs';
 import { cleanup, composeOk, inspect, sleep, sql, waitFor } from './helpers.mjs';
+import { setFailureCount } from './failure-helpers.mjs';
 import { checksOf, closeSchedulerQueueClient, idOf } from './scheduler-helpers.mjs';
 
 after(async () => {
@@ -140,12 +141,12 @@ test('[R15] a browser that cannot start saves nothing, and after 4 tries the job
   // Playwright looks for its browsers here, so there is none to start.
   await freshBrowserWorker({ PLAYWRIGHT_BROWSERS_PATH: '/nonexistent' });
   const { id, page } = await browserWatch('new');
-  await sql(`update watches set failure_count = 4 where ${idOf(id)}`);
+  await setFailureCount(id, 4);
   await withShortWait(BROWSER, async () => {
     // A long poll that was open when the wait changed may still use the old one.
     await sleep(PLAIN_POLL_LEFTOVER);
-    const before = await watchRow(id);
     const job = await jobFor(id);
+    const before = await watchRow(id);
     await sendTo(BROWSER, job);
     await waitForDeadLetter(BROWSER);
     assert.deepEqual(await deadJobs(BROWSER), [job]);
@@ -164,8 +165,9 @@ test('[R15] a browser that crashes during a read saves nothing, and the job come
     // The browser stays busy for 12 s, which leaves time to kill it.
     const body = scripted('<div id="t"></div>', `${BUSY} ${later(12_000, setText('old'))}`);
     const { id, page } = await browserWatch(undefined, { answers: [{ body }] });
+    const job = await jobFor(id);
     const before = await watchRow(id);
-    await sendTo(BROWSER, await jobFor(id));
+    await sendTo(BROWSER, job);
     await waitFor('the browser to load the page', async () => (await requestCount(page.path)) === 1, 60_000);
     await killBrowserIn(BROWSER_WORKER);
     await sleep(3000);
@@ -198,7 +200,7 @@ test('[R12] a Failure of a browser Check is retried after the waits of CHECK_RET
   await freshBrowserWorker({ CHECK_RETRY_DELAYS_SECONDS: '5000,6000,7000,8000' });
   const { id } = await browserWatch(undefined, { answers: [{ body: missing }] });
   await deliver(await jobFor(id));
-  const [left] = await sql(`select extract(epoch from next_due_at - clock_timestamp()) from watches where ${idOf(id)}`);
+  const [left] = await sql(`select extract(epoch from next_due_at - clock_timestamp()) from (${watchView(idOf(id))}) v`);
   assert.ok(Number(left) > 4900 && Number(left) <= 5000, `due in ${left} s, not in 5000 s`);
 });
 

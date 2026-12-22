@@ -1,8 +1,9 @@
 // Shared helpers for the scheduler tests (ticket #12): the plain-check queue read directly, the
 // scheduler run on demand, and Watches put into any state with SQL.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import {
-  DeleteMessageCommand, GetQueueAttributesCommand, GetQueueUrlCommand, ReceiveMessageCommand, SQSClient,
+  DeleteMessageCommand, GetQueueAttributesCommand, GetQueueUrlCommand, PurgeQueueCommand, ReceiveMessageCommand, SQSClient,
   SendMessageCommand,
 } from '@aws-sdk/client-sqs';
 import { newSession, withShop } from './first-check-helpers.mjs';
@@ -71,6 +72,9 @@ export async function takeJobs() {
   return bodies;
 }
 
+// Empties the queue, delayed jobs too.
+export const purgePlainQueue = async () => send(new PurgeQueueCommand({ QueueUrl: await plainQueueUrl() }));
+
 export async function sendPlainJob(job) {
   const body = typeof job === 'string' ? job : JSON.stringify(job);
   await send(new SendMessageCommand({ QueueUrl: await plainQueueUrl(), MessageBody: body }));
@@ -105,34 +109,113 @@ export async function theUser() {
 export const ago = (interval, microseconds = 0) =>
   `date_trunc('second', now()) - interval '${interval}' + interval '${microseconds} microseconds'`;
 
-// Inserts a Watch and returns its ID. `due` is an SQL expression or null.
+// Inserts a Watch and returns its ID. `due` is an SQL expression or null. An Active Watch with a due
+// time gets its page-check job, as Confirm makes it, with its planned execution due then, on the
+// queue of its reading method (`method`, null for none). Tests that revert migrations call it on an
+// older schema too: there, without the job tables, the due time is the Watch's next_due_at, and the
+// method and website are set only when given.
 export async function insertWatch({
   status = 'active', address = 'http://fake-shop:8080/none', selector = '#t', baseline = 'base',
-  observed = baseline, due = ago('5 minutes', 123456),
+  observed = baseline, due = ago('5 minutes', 123456), method = null, website = null,
 } = {}) {
+  const withJobs = (await sql(`select to_regclass('public.jobs') is not null`))[0] === 't';
+  const columns = {
+    user_id: literal(await theUser()), page_address: literal(address), selector: literal(selector),
+    alternative_selectors: `'{}'`, status: literal(status),
+    observed_value: observed === null ? 'null' : literal(observed),
+    baseline: baseline === null ? 'null' : literal(baseline),
+    confirmed_at: status === 'pending' ? 'null' : `now() - interval '1 day'`,
+  };
+  if (method !== null) columns.reading_method = literal(method);
+  if (website !== null) columns.website = literal(website);
+  if (!withJobs) columns.next_due_at = due ?? 'null';
   const [id] = await sql(`with i as (
-    insert into watches (user_id, page_address, selector, alternative_selectors, status, observed_value, baseline,
-      confirmed_at, next_due_at)
-    values (${literal(await theUser())}, ${literal(address)}, ${literal(selector)}, '{}', ${literal(status)},
-      ${observed === null ? 'null' : literal(observed)}, ${baseline === null ? 'null' : literal(baseline)},
-      ${status === 'pending' ? 'null' : `now() - interval '1 day'`}, ${due ?? 'null'})
+    insert into watches (${Object.keys(columns).join(', ')}) values (${Object.values(columns).join(', ')})
     returning id) select id from i`);
+  if (withJobs && status === 'active' && due !== null) {
+    const job = await createJobOf(id);
+    await sql(`insert into job_executions (job_id, user_id, scheduled_at)
+      select id, user_id, ${due} from jobs where id = ${literal(job)}`);
+  }
   return id;
 }
 
 // 25 Active Watches due at different times, oldest first. Returns their IDs in that order.
 export async function insertDueSeries(count) {
-  return sql(`with i as (
+  const ids = await sql(`with i as (
     insert into watches (user_id, page_address, selector, alternative_selectors, status, observed_value, baseline,
-      confirmed_at, next_due_at)
+      confirmed_at)
     select ${literal(await theUser())}, 'http://fake-shop:8080/series-' || n, '#t', '{}', 'active', 'base', 'base',
-      now() - interval '1 day', now() - interval '2 hours' + n * interval '1 minute'
-    from generate_series(0, ${count - 1}) n returning id, next_due_at)
-    select id from i order by next_due_at`);
+      now() - interval '1 day'
+    from generate_series(0, ${count - 1}) n returning id, page_address)
+    select id from i order by (substring(page_address from 'series-(\\d+)'))::int`);
+  await sql(`with j as (
+      insert into jobs (task_id, user_id, params, interval_minutes, queue, rate_limit_key)
+      select 'page-check', user_id, jsonb_build_object('watchId', id), 15, 'plain-check', page_address
+      from watches where id = any(array[${ids.map(literal).join(',')}]::uuid[])
+      returning id, user_id, rate_limit_key)
+    insert into job_executions (job_id, user_id, scheduled_at)
+    select id, user_id, now() - interval '2 hours' + (substring(rate_limit_key from 'series-(\\d+)'))::int * interval '1 minute'
+    from j`);
+  return ids;
 }
 
-// The due time as text with microseconds, as a job carries it.
-export const dueText = async (id) => (await sql(`select to_json(next_due_at) #>> '{}' from watches where ${idOf(id)}`))[0];
+// Jobs and executions -------------------------------------------------------------------------------
+
+// SQL for the ID of the Watch's page-check job.
+export const jobIdOf = (id) =>
+  `(select id from jobs where task_id = 'page-check' and params @> jsonb_build_object('watchId', ${literal(id)}::text))`;
+
+// The page-check job of a Watch, made as Confirm makes it if it has none, on the queue of its
+// reading method. Undefined if the Watch is gone.
+export async function createJobOf(id) {
+  const [existing] = await sql(`select ${jobIdOf(id)}`);
+  if (existing) return existing;
+  const [made] = await sql(`with i as (
+    insert into jobs (task_id, user_id, params, interval_minutes, queue, rate_limit_key)
+    select 'page-check', user_id, jsonb_build_object('watchId', id), 15,
+      case reading_method when 'browser' then 'browser-check' else 'plain-check' end, coalesce(website, page_address)
+    from watches where ${idOf(id)} returning id) select id from i`);
+  return made;
+}
+
+// SQL for the Watch's planned execution: pending or retrying, the earliest if several.
+export const plannedOf = (id) =>
+  `(select e.id from job_executions e where e.job_id = ${jobIdOf(id)} and e.status in ('pending', 'retrying')
+    order by e.scheduled_at limit 1)`;
+
+// The ID of the Watch's planned execution, which the scheduler's log names, or undefined.
+export const plannedIdOf = async (id) => (await sql(`select ${plannedOf(id)}`))[0] || undefined;
+
+// The message of an execution of the Watch's page-check job, made ready to be sent as the scheduler
+// would: the planned execution, or a new one if there is none. `due` (SQL) moves it to that time;
+// without it the planned one keeps its time and a new one is due now (clock time). For a Watch that
+// is gone, a message of an execution that does not exist.
+export async function executionFor(id, due) {
+  const job = await createJobOf(id);
+  if (!job) return { executionId: randomUUID(), attempt: 1 };
+  const [planned] = await sql(`select ${plannedOf(id)}`);
+  const [row] = planned
+    ? await sql(`update job_executions set status = 'queued', queued_at = now()${due ? `, scheduled_at = ${due}` : ''}
+        where id = ${literal(planned)} returning json_build_object('executionId', id, 'attempt', attempt)`)
+    : await sql(`insert into job_executions (job_id, user_id, scheduled_at, status, queued_at)
+        select id, user_id, ${due ?? 'clock_timestamp()'}, 'queued', now() from jobs where id = ${literal(job)}
+        returning json_build_object('executionId', id, 'attempt', attempt)`);
+  return JSON.parse(row);
+}
+
+// Gives the Watch a planned execution due at `due` (SQL), making its page-check job if it has none.
+export async function setDue(id, due) {
+  const job = await createJobOf(id);
+  const [planned] = await sql(`select ${plannedOf(id)}`);
+  if (planned) await sql(`update job_executions set scheduled_at = ${due} where id = ${literal(planned)}`);
+  else await sql(`insert into job_executions (job_id, user_id, scheduled_at) select id, user_id, ${due} from jobs where id = ${literal(job)}`);
+}
+
+// The Watch whose execution a message names, or undefined.
+export const watchOfMessage = async ({ executionId }) =>
+  (await sql(`select j.params ->> 'watchId' from job_executions e join jobs j on j.id = e.job_id
+    where e.id = ${literal(executionId)}`))[0];
 
 // Whether two times given as text are the same instant, to the microsecond.
 export async function sameInstant(first, second) {
@@ -140,8 +223,26 @@ export async function sameInstant(first, second) {
   return (await sql(`select '${first}'::timestamptz = '${second}'::timestamptz`))[0] === 't';
 }
 
-// A clean slate for a test: no Watches (and so no Checks), no claimed minute.
+// The same execution's next step: a second look.
+export const nextStepOf = (message) => ({ ...message, step: (message.step ?? 1) + 1 });
+
+// The executions of the Watch's page-check job, oldest first.
+export async function executionsOf(id) {
+  const rows = await sql(`select row_to_json(e) from job_executions e where e.job_id = ${jobIdOf(id)} order by scheduled_at`);
+  return rows.map((row) => JSON.parse(row));
+}
+
+// The due time of the execution as text with microseconds, as the worker records it in a Check.
+export const executionDue = async (executionId) =>
+  (await sql(`select to_json(scheduled_at) #>> '{}' from job_executions where id = ${literal(executionId)}`))[0];
+
+// The due time of the Watch's planned execution as text with microseconds, or undefined.
+export const dueText = async (id) => (await sql(`select to_json(scheduled_at) #>> '{}' from job_executions where id = ${plannedOf(id)}`))[0];
+
+// A clean slate for a test: no Watches (and so no Checks), no jobs, no claimed minute.
 export async function resetState() {
+  // On an older schema, left by a test that reverts migrations, there are no jobs.
+  await sql(`do $$ begin if to_regclass('public.jobs') is not null then delete from jobs; end if; end $$`);
   await sql('delete from watches');
   await clearSchedulerRecord();
 }
@@ -166,10 +267,12 @@ export async function withinOneMinute(attempt) {
   assert.fail('the test kept crossing a minute boundary');
 }
 
-// A long-lived transaction that locks one Watch row for `seconds`. Resolves when it has ended.
-export async function lockWatch(id, seconds) {
+// A long-lived transaction that locks one row for `seconds`: of the Watch, or with `execution`, of
+// its planned execution, which is what the scheduler locks. Resolves when it has ended.
+export async function lockWatch(id, seconds, { execution = false } = {}) {
   const marker = `pg_sleep(${seconds})`;
-  const statement = `begin; select 1 from watches where ${idOf(id)} for update; select ${marker}; commit;`;
+  const row = execution ? `job_executions where id = ${plannedOf(id)}` : `watches where ${idOf(id)}`;
+  const statement = `begin; select 1 from ${row} for update; select ${marker}; commit;`;
   const finished = run('docker', composeArgs([
     'exec', '-T', 'db', 'sh', '-c', 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "$1"', 'sh', statement,
   ]), { timeout: 120_000 });
