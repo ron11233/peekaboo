@@ -14,7 +14,7 @@ import { newPath, setAnswers, startBrowserStack } from './browser-helpers.mjs';
 import { jobCount, urlOf } from './dead-letter-helpers.mjs';
 import { PLAIN_POLL_LEFTOVER, html, withShop } from './first-check-helpers.mjs';
 import { composeOk, path, sleep, sql, waitFor, withSettings } from './helpers.mjs';
-import { checksOf, idOf, insertWatch, resetState } from './scheduler-helpers.mjs';
+import { checksOf, executionFor, idOf, insertWatch, resetState } from './scheduler-helpers.mjs';
 
 export const BROWSER = 'browser-check';
 export const PLAIN = 'plain-check';
@@ -134,8 +134,7 @@ export async function waitForEmpty(queue = BROWSER, timeout = 90_000) {
 }
 
 // A job that is newer than every job made before it, and not late.
-export const jobFor = async (watchId) =>
-  ({ watchId, dueAt: (await sql(`select to_json(clock_timestamp()) #>> '{}'`))[0] });
+export const jobFor = (watchId) => executionFor(watchId, 'clock_timestamp()');
 
 // Sends the job and waits until nothing is left on the queue, a second look included.
 export async function deliver(job, queue = BROWSER) {
@@ -145,15 +144,15 @@ export async function deliver(job, queue = BROWSER) {
 
 // Watches ------------------------------------------------------------------------------------------
 
-export const setMethod = (id, method) =>
-  sql(`update watches set reading_method = ${method === null ? 'null' : `'${method}'`} where ${idOf(id)}`);
+// Changes the Watch's reading method, and the queue of its job if it has one.
+export async function setMethod(id, method) {
+  await sql(`update watches set reading_method = ${method === null ? 'null' : `'${method}'`} where ${idOf(id)}`);
+  await sql(`update jobs set queue = '${method === 'browser' ? 'browser-check' : 'plain-check'}'
+    where params @> jsonb_build_object('watchId', '${id}'::text) and task_id = 'page-check'`);
+}
 
 // A Watch with a reading method, see `insertWatch` for the other options.
-export async function insertMethodWatch(method, options = {}) {
-  const id = await insertWatch(options);
-  await setMethod(id, method);
-  return id;
-}
+export const insertMethodWatch = (method, options = {}) => insertWatch({ ...options, method });
 
 // An element that only a script fills in: a plain request finds it empty.
 export const rendered = (value) =>

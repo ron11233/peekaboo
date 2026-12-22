@@ -7,9 +7,10 @@
 //     per minute proceeds
 // R2  due Active Watches are sent oldest first in batches of 10; Pending, Broken and not-yet-due Watches get no job
 // R3  a row locked by another transaction is skipped, and the others are still sent
-// R4  the next due time is set only for Watches whose job was sent: due + 15 minutes on a grid, the
-//     first slot after now; with the queue unreachable nothing changes and a whole failed batch stops the run
-// R5  a job is {"watchId","dueAt"} with the original due time, to the microsecond
+// R4  the next due time (of the Watch's page-check job: its next planned execution) is set only for
+//     Watches whose job was sent: due + 15 minutes on a grid, the first slot after now; with the queue
+//     unreachable nothing changes and a whole failed batch stops the run
+// R5  a job is {"executionId","attempt"}; its execution keeps the original due time, to the microsecond
 // R6  a Check equal to the Baseline is recorded once as "unchanged" and the job is deleted
 // R7  a job for a Watch that is gone, Pending or Broken records nothing and is deleted
 // R8  tests can run the scheduler on demand and make a Watch due now
@@ -25,12 +26,12 @@ import { randomUUID } from 'node:crypto';
 import { after, test } from 'node:test';
 import { cleanup, composeOk, inspect, logs, sleep, sql, trySql, waitFor, withSettings } from './helpers.mjs';
 import {
-  PLAIN_POLL_LEFTOVER, closeQueueClient, html, setPage, startFirstCheckStack, withServiceSettings, withShop,
+  PLAIN_POLL_LEFTOVER, closeQueueClient, html, setPage, startFirstCheckStack, watchView, withServiceSettings, withShop,
 } from './first-check-helpers.mjs';
 import {
-  ago, checksOf, clearSchedulerRecord, closeSchedulerQueueClient, dueText, idOf,
-  insertDueSeries, insertWatch, lockWatch, plainQueueAttributes, plainQueueUrl, resetState, runScheduler,
-  runSchedulerOk, sameInstant, sendPlainJob, takeJobs, waitForPlainQueueEmpty, withinOneMinute,
+  ago, checksOf, clearSchedulerRecord, closeSchedulerQueueClient, dueText, executionDue, executionFor, idOf,
+  insertDueSeries, insertWatch, lockWatch, plainQueueAttributes, plainQueueUrl, purgePlainQueue, resetState, runScheduler,
+  runSchedulerOk, sameInstant, sendPlainJob, takeJobs, waitForPlainQueueEmpty, watchOfMessage, withinOneMinute,
 } from './scheduler-helpers.mjs';
 
 let stack;
@@ -63,12 +64,18 @@ after(async () => {
 async function fresh() {
   await quiet();
   await resetState();
-  // With the worker running it would take them; the tests that need it running do not read jobs.
-  if (!busyStack) await takeJobs();
+  // Purged, not taken: a run also sends, delayed, the next executions due within its look-ahead.
+  await purgePlainQueue();
 }
 
-const jobsOf = (bodies) => bodies.map((body) => JSON.parse(body));
-const next = async (id) => (await sql(`select to_json(next_due_at) #>> '{}' from watches where ${idOf(id)}`))[0];
+// The jobs, each with the Watch it is for.
+const jobsOf = (bodies) =>
+  Promise.all(bodies.map(async (body) => {
+    const job = JSON.parse(body);
+    return { ...job, watchId: await watchOfMessage(job) };
+  }));
+// The Watch's next due time: of its planned execution.
+const next = async (id) => (await dueText(id)) ?? null;
 
 test('[R14] the one-command start runs the scheduler and the check worker, and has the plain-check queue ready', async () => {
   await started();
@@ -85,16 +92,16 @@ test('[R1][R8] a run claims the minute: a second run in the same minute sends no
     await fresh();
     const first = await insertWatch();
     await runSchedulerOk();
-    const afterFirst = jobsOf(await takeJobs());
+    const afterFirst = await jobsOf(await takeJobs());
     const claimed = (await sql(`select last_minute = date_trunc('minute', now()) from scheduler_runs`))[0];
     const second = await insertWatch();
     const secondDue = await dueText(second);
     await runSchedulerOk();
-    const afterSecond = jobsOf(await takeJobs());
+    const afterSecond = await jobsOf(await takeJobs());
     const secondUntouched = (await next(second)) === secondDue;
     await clearSchedulerRecord();
     await runSchedulerOk();
-    const afterThird = jobsOf(await takeJobs());
+    const afterThird = await jobsOf(await takeJobs());
     return { first, second, afterFirst, claimed, afterSecond, secondUntouched, afterThird };
   });
   assert.equal(Number((await sql('select count(*) from scheduler_runs'))[0]), 1, 'scheduler_runs holds one row');
@@ -115,7 +122,7 @@ test('[R2][R8] 25 due Watches are all sent in one run, the 10 oldest first; Pend
   };
   const before = Object.fromEntries(await Promise.all(Object.entries(others).map(async ([name, id]) => [name, await next(id)])));
   await runSchedulerOk();
-  const jobs = jobsOf(await takeJobs());
+  const jobs = await jobsOf(await takeJobs());
   assert.equal(jobs.length, 25, 'one run sends exactly the 25 due Active Watches');
   assert.deepEqual(new Set(jobs.map((job) => job.watchId)), new Set(ids));
   assert.deepEqual(new Set(jobs.slice(0, 10).map((job) => job.watchId)), new Set(ids.slice(0, 10)), 'the first 10 jobs are the 10 oldest');
@@ -129,22 +136,22 @@ test('[R3] a row locked by another transaction is skipped and the rest are sent;
   const locked = await insertWatch({ address: 'http://fake-shop:8080/locked' });
   const free = [await insertWatch(), await insertWatch()];
   const lockedDue = await dueText(locked);
-  const { finished } = await lockWatch(locked, 20);
+  const { finished } = await lockWatch(locked, 20, { execution: true });
   await runSchedulerOk();
-  const jobs = jobsOf(await takeJobs());
+  const jobs = await jobsOf(await takeJobs());
   assert.deepEqual(new Set(jobs.map((job) => job.watchId)), new Set(free), 'the free Watches were not all sent, or the locked one was');
   assert.equal(await next(locked), lockedDue, 'the locked Watch was changed');
   await finished;
   await clearSchedulerRecord();
   await runSchedulerOk();
-  assert.deepEqual(jobsOf(await takeJobs()).map((job) => job.watchId), [locked]);
+  assert.deepEqual((await jobsOf(await takeJobs())).map((job) => job.watchId), [locked]);
 });
 
 test('[R4] a sent Watch moves to its original due time plus 15 minutes, or to the first slot of that grid after now; a Watch not yet due is not moved', async () => {
   await fresh();
   const cases = {
     recent: await insertWatch({ due: ago('5 minutes', 654321) }),
-    old: await insertWatch({ due: ago('40 minutes', 111111) }),
+    old: await insertWatch({ due: ago('35 minutes', 111111) }),
     veryOld: await insertWatch({ due: ago('3 hours', 999999) }),
     future: await insertWatch({ due: `now() + interval '10 minutes'` }),
   };
@@ -155,7 +162,7 @@ test('[R4] a sent Watch moves to its original due time plus 15 minutes, or to th
     const [row] = await sql(`select next_due_at > now() and next_due_at <= now() + interval '15 minutes',
       mod(extract(epoch from next_due_at - '${originals[name]}'::timestamptz)::numeric, 900) = 0,
       next_due_at = '${originals[name]}'::timestamptz + interval '15 minutes'
-      from watches where ${idOf(cases[name])}`);
+      from (${watchView(idOf(cases[name]))}) v`);
     const [inWindow, onGrid, plusOne] = row.split('|');
     assert.equal(inWindow, 't', `${name}: the next due time is not in the next 15 minutes`);
     assert.equal(onGrid, 't', `${name}: the next due time is not on the 15 minute grid of the original`);
@@ -180,7 +187,7 @@ test('[R4] with the queue unreachable no due time moves and a whole failed batch
   for (const [index, id] of ids.entries()) assert.notEqual(await next(id), originals[index]);
 });
 
-test('[R5] a job is exactly {watchId, dueAt} and dueAt is the original due time to the microsecond', async () => {
+test('[R5] a job is exactly {executionId, attempt}, and its execution is queued with the original due time to the microsecond', async () => {
   await fresh();
   const id = await insertWatch({ due: ago('7 minutes', 123456) });
   const original = await dueText(id);
@@ -188,11 +195,12 @@ test('[R5] a job is exactly {watchId, dueAt} and dueAt is the original due time 
   const bodies = await takeJobs();
   assert.equal(bodies.length, 1);
   const job = JSON.parse(bodies[0]);
-  assert.deepEqual(Object.keys(job).sort(), ['dueAt', 'watchId']);
-  assert.equal(job.watchId, id);
-  assert.equal(typeof job.dueAt, 'string');
-  assert.match(job.dueAt, /^\d{4}-\d\d-\d\dT/);
-  assert.ok(await sameInstant(job.dueAt, original), `dueAt ${job.dueAt} is not ${original}`);
+  assert.deepEqual(Object.keys(job).sort(), ['attempt', 'executionId']);
+  assert.equal(job.attempt, 1);
+  assert.equal(await watchOfMessage(job), id);
+  const sent = await executionDue(job.executionId);
+  assert.ok(await sameInstant(sent, original), `the execution is due at ${sent}, not ${original}`);
+  assert.equal((await sql(`select status from job_executions where id = '${job.executionId}'`))[0], 'queued');
   assert.match(original, /\.123456/, 'the test due time has microseconds');
 });
 
@@ -204,7 +212,8 @@ async function watchOnPage(markup, baseline, options = {}) {
   const id = await insertWatch({ address: page.address, baseline, ...options });
   return { id, page };
 }
-const jobFor = async (id) => ({ watchId: id, dueAt: await dueText(id) });
+// The message of the Watch's planned execution, at its due time.
+const jobFor = (id) => executionFor(id);
 const checkRows = async (id) => (await waitFor(`a Check of ${id}`, async () => {
   const rows = await checksOf(id);
   return rows.length > 0 && rows;
@@ -227,16 +236,17 @@ test('[R6] a page equal to the Baseline records one "unchanged" Check with the j
   const { id } = await watchOnPage('<p>Price: <span id="t">  19.99 \n  EUR </span></p>', '19.99 EUR');
   // Only what this ticket protects: later tickets add fields that a Check updates.
   const protectedFields = async () =>
-    (await sql(`select status, baseline, next_due_at from watches where ${idOf(id)}`))[0];
-  const watchBefore = await protectedFields();
+    (await sql(`select status, baseline, next_due_at from (${watchView(idOf(id))}) v`))[0];
   const job = await jobFor(id);
+  const watchBefore = await protectedFields();
   await sendPlainJob(job);
   const [check] = await checkRows(id);
   await waitForPlainQueueEmpty();
   assert.equal((await checksOf(id)).length, 1);
   assert.equal(check.result, 'unchanged');
   assert.equal(check.value, '19.99 EUR');
-  assert.ok(await sameInstant(check.due_at, job.dueAt), `due_at ${check.due_at} is not ${job.dueAt}`);
+  const due = await executionDue(job.executionId);
+  assert.ok(await sameInstant(check.due_at, due), `due_at ${check.due_at} is not ${due}`);
   assert.equal(await protectedFields(), watchBefore, 'the status, Baseline or due time changed');
 });
 
@@ -249,7 +259,7 @@ test('[R7] a job for a Watch that is gone, Pending or Broken records nothing and
   const pending = await watchOnPage('<span id="t">x</span>', 'x', { status: 'pending', due: ago('3 minutes') });
   const broken = await watchOnPage('<span id="t">x</span>', 'x', { status: 'broken', due: ago('3 minutes') });
   await assertNothingRecorded(
-    [goneJob, await jobFor(pending.id), await jobFor(broken.id), { watchId: randomUUID(), dueAt: goneJob.dueAt }],
+    [goneJob, await jobFor(pending.id), await jobFor(broken.id), { executionId: randomUUID(), attempt: 1 }],
     [gone.id, pending.id, broken.id],
   );
 });
@@ -276,8 +286,8 @@ test('[R10] the same job delivered twice leaves one Check', async () => {
   await checkRows(id);
   await waitForPlainQueueEmpty();
   assert.equal((await checksOf(id)).length, 1);
-  // A later job of another due time is a new Check.
-  await sql(`update watches set next_due_at = next_due_at + interval '15 minutes' where ${idOf(id)}`);
+  // A later job of another due time is a new Check: the Watch has no planned execution left, so this
+  // is a new one, due now.
   await sendPlainJob(await jobFor(id));
   await waitFor('the second Check', async () => (await checksOf(id)).length === 2, 90_000);
   await waitForPlainQueueEmpty();

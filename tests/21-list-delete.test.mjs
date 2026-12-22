@@ -22,6 +22,7 @@ import {
   closeQueueClient, createWatchOn, getWatch, html, newSession as signInNew, setPage, startFirstCheckStack,
   waitForQueueEmpty, watchRow, withWorkerStopped,
 } from './first-check-helpers.mjs';
+import { setDue } from './scheduler-helpers.mjs';
 
 let stack;
 const started = () => (stack ??= startFirstCheckStack());
@@ -56,9 +57,13 @@ async function newWatch(session, assignments) {
 const ago = (minutes) => `created_at = now() - interval '${minutes} minutes'`;
 const pending = (session, minutes) =>
   newWatch(session, `failure_reason = null, observed_value = '19.99 EUR', ${ago(minutes)}`);
-const active = (session, minutes) =>
-  newWatch(session, `status = 'active', failure_reason = null, observed_value = 'new value', baseline = 'old value',
-    confirmed_at = now() - interval '3 hours', next_due_at = now() + interval '7 minutes', ${ago(minutes)}`);
+// Its page-check job is due in a day, so that the scheduler leaves it alone.
+async function active(session, minutes) {
+  const id = await newWatch(session, `status = 'active', failure_reason = null, observed_value = 'new value',
+    baseline = 'old value', confirmed_at = now() - interval '3 hours', ${ago(minutes)}`);
+  await setDue(id, `now() + interval '1 day'`);
+  return id;
+}
 const broken = (session, minutes) =>
   newWatch(session, `status = 'broken', failure_reason = 'page_gone', observed_value = null, ${ago(minutes)}`);
 

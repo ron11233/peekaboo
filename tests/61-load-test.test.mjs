@@ -35,6 +35,7 @@ import { after, before, test } from 'node:test';
 import {
   cleanEnv, cleanup, compose, composeOk, down, path, read, run, runOk, sql, waitFor, waitForHealth,
 } from './helpers.mjs';
+import { watchView } from './first-check-helpers.mjs';
 
 const OVERLAY = path('load-test', 'compose.load-test.yaml');
 const FILES = [path('compose.yaml'), path('tests', 'compose.fake-shop.yaml'), OVERLAY];
@@ -181,8 +182,8 @@ test('[R5][R7] a small seed writes 20 Active Watches due now for one load-test U
   const [realUser] = await sql(`with i as (insert into users (google_subject, email) values ('real-user-36', 'real@example.com')
     returning id) select id from i`);
   [realWatch] = await sql(`with i as (insert into watches (user_id, page_address, website, selector, alternative_selectors,
-    status, observed_value, baseline, confirmed_at, next_due_at) values ('${realUser}', 'http://fake-shop:8080/real',
-    'fake-shop', '#t', '{}', 'active', 'v', 'v', now(), now() + interval '1 day') returning id) select id from i`);
+    status, observed_value, baseline, confirmed_at) values ('${realUser}', 'http://fake-shop:8080/real',
+    'fake-shop', '#t', '{}', 'active', 'v', 'v', now()) returning id) select id from i`);
   [seededAt] = await sql(`select now()::text`);
 
   const result = await seed({ LOAD_TEST_SEED: 'yes', WATCH_COUNT: 20, HOST_COUNT: 2, DUE_SPREAD_MINUTES: 0, BROWSER_PERCENT: 5 });
@@ -190,8 +191,9 @@ test('[R5][R7] a small seed writes 20 Active Watches due now for one load-test U
 
   assert.deepEqual(await sql(`select google_subject || ' ' || email from users where google_subject like 'load-test-%'`),
     ['load-test-0001 load-0001@load-test.invalid'], 'the load-test Users are not just the new one');
-  const watches = (await sql(`select row_to_json(w) from watches w join users u on u.id = w.user_id
-    where u.google_subject = 'load-test-0001'`)).map((row) => JSON.parse(row));
+  // With the due time and the Failures in a row of each Watch's page-check job.
+  const watches = (await sql(`select row_to_json(w) from (${watchView(
+    `user_id = (select id from users where google_subject = 'load-test-0001')`)}) w`)).map((row) => JSON.parse(row));
   assert.equal(watches.length, 20);
   for (const watch of watches) {
     assert.equal(watch.status, 'active');
@@ -211,8 +213,13 @@ test('[R5][R7] a small seed writes 20 Active Watches due now for one load-test U
   assert.equal(new Set(watches.map((watch) => new URL(watch.page_address).pathname)).size, 20, 'two Watches share an item');
   assert.equal(watches.filter((watch) => watch.reading_method === 'browser').length, 1, 'not exactly 1 browser Watch');
   assert.equal(watches.filter((watch) => watch.reading_method === 'plain').length, 19);
-  assert.equal(await count(`select count(*) from watches w join users u on u.id = w.user_id
-    where u.google_subject = 'load-test-0001' and next_due_at <= now()`), 20, 'not every Watch is due now');
+  assert.equal(watches.filter((watch) => watch.next_due_at !== null && Date.parse(watch.next_due_at) <= Date.now() + 5000).length, 20,
+    'not every Watch is due now');
+  assert.equal(await count(`select count(*) from jobs j join watches w on w.id = (j.params ->> 'watchId')::uuid
+    join users u on u.id = j.user_id where u.google_subject = 'load-test-0001' and j.task_id = 'page-check'
+      and j.interval_minutes = 15 and j.rate_limit_key = w.website
+      and j.queue = case w.reading_method when 'browser' then 'browser-check' else 'plain-check' end`),
+    20, 'not every Watch has its page-check job on the queue of its method');
 
   // The Baseline is the shop's value, apart from the one changing item.
   let differ = 0;
@@ -306,8 +313,9 @@ test('[R4][R5][R10] with its defaults the seed replaces the small run with 10,00
   assert.deepEqual(perWebsite, HOSTS.map((host) => `${host}|200`));
   assert.equal(await count(`select count(*) ${ofLoadTest} and w.reading_method = 'browser'`), 1000);
   assert.equal(await count(`select count(distinct w.page_address) ${ofLoadTest}`), 10_000);
-  const [spread] = await sql(`select extract(epoch from max(next_due_at) - min(next_due_at)) || '|'
-    || extract(epoch from now() - min(next_due_at)) ${ofLoadTest}`);
+  const [spread] = await sql(`select extract(epoch from max(e.scheduled_at) - min(e.scheduled_at)) || '|'
+    || extract(epoch from now() - min(e.scheduled_at))
+    from job_executions e join users u on u.id = e.user_id where u.google_subject like 'load-test-%'`);
   const [seconds, sinceFirst] = spread.split('|').map(Number);
   assert.ok(seconds > 14 * 60 && seconds <= 15 * 60, `the first due times are spread over ${seconds} s`);
   assert.ok(sinceFirst >= 0 && sinceFirst < 120, `the first due time is ${sinceFirst} s before now`);
@@ -394,11 +402,14 @@ test('[#37 R5] with LOAD_SHOP_DOMAIN and LOAD_TEST_EMAIL the seed writes the Wat
 async function judgedRun({ checks, delay, overdue }) {
   await sql(`delete from checks c using watches w, users u where c.watch_id = w.id and w.user_id = u.id
     and u.google_subject like 'load-test-%'`);
-  await sql(`update watches w set next_due_at = now() + interval '15 minutes' from users u
-    where u.id = w.user_id and u.google_subject like 'load-test-%'`);
+  // The planned executions of their page-check jobs.
+  const planned = `job_executions e join users u on u.id = e.user_id
+    where u.google_subject like 'load-test-%' and e.status in ('pending', 'retrying')`;
+  await sql(`update job_executions set scheduled_at = now() + interval '15 minutes'
+    where id in (select e.id from ${planned})`);
   if (overdue > 0) {
-    await sql(`update watches set next_due_at = now() - interval '5 minutes'
-      where id in (select w.id ${ofLoadTestWatches} order by w.id limit ${overdue})`);
+    await sql(`update job_executions set scheduled_at = now() - interval '5 minutes'
+      where id in (select e.id from ${planned} order by e.id limit ${overdue})`);
   }
   const insert = (ago, seconds, limit) => sql(`insert into checks (watch_id, due_at, result, value, created_at)
     select w.id, now() - ${ago} - k * interval '400 ms' - interval '${seconds} seconds', 'unchanged', 'v', now() - ${ago} - k * interval '400 ms'

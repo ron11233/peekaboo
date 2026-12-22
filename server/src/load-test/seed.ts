@@ -1,4 +1,5 @@
 import type { DataSource } from 'typeorm';
+import { CHECK_INTERVAL_MINUTES } from '../watches/check-interval.js';
 import { LOAD_TEST_SUBJECTS, loadShopHost } from './load-test-users.js';
 
 // What the seed writes. Read from the environment, see readSeedSettings.
@@ -78,7 +79,7 @@ export async function checkLoadShop(domain: string): Promise<void> {
 }
 
 // Deletes the earlier load-test Users, whose Watches, Checks, Changes and Alerts go with them, then
-// writes the Users, with the email setting's {n} replaced by their number, and their Active Watches. Watch i (from 0) reads item i + 1 on host i mod
+// writes the Users, with the email setting's {n} replaced by their number, and their Active Watches with their page-check jobs. Watch i (from 0) reads item i + 1 on host i mod
 // hostCount + 1, belongs to User i / 20 + 1, is read by browser every round(100 / browserPercent)-th
 // Watch from the first, and is first due i / watchCount of the spread after now. Its Baseline is the
 // fixed price the load shop shows for the item (load-test/shop/server.mjs), so only a changing item
@@ -111,15 +112,27 @@ export async function seed(dataSource: DataSource, settings: SeedSettings): Prom
       };
     });
     const column = <K extends keyof (typeof rows)[number]>(key: K) => rows.map((row) => row[key]);
+    // Each Watch with its page-check job, as Confirm creates them, its first execution at its due time.
     await dataSource.query(
-      `INSERT INTO watches (user_id, page_address, website, selector, alternative_selectors, status, observed_value,
-         baseline, reading_method, confirmed_at, next_due_at, failure_count)
-       SELECT u.id, r.address, r.host, '#price', '{}', 'active', r.price, r.price, r.method, $1::timestamptz,
-         $1::timestamptz + r.due_seconds * interval '1 second', 0
-       FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::float8[])
-         AS r(subject, address, host, price, method, due_seconds)
-       JOIN users u ON u.google_subject = r.subject`,
-      [base, column('subject'), column('address'), column('host'), column('price'), column('method'), column('dueSeconds')],
+      `WITH r AS (
+         SELECT * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::float8[])
+           AS r(subject, address, host, price, method, due_seconds)),
+       w AS (
+         INSERT INTO watches (user_id, page_address, website, selector, alternative_selectors, status, observed_value,
+           baseline, reading_method, confirmed_at)
+         SELECT u.id, r.address, r.host, '#price', '{}', 'active', r.price, r.price, r.method, $1::timestamptz
+         FROM r JOIN users u ON u.google_subject = r.subject
+         RETURNING id, user_id, page_address, website, reading_method),
+       j AS (
+         INSERT INTO jobs (task_id, user_id, params, interval_minutes, queue, rate_limit_key)
+         SELECT 'page-check', w.user_id, jsonb_build_object('watchId', w.id), $8,
+           CASE w.reading_method WHEN 'browser' THEN 'browser-check' ELSE 'plain-check' END, w.website
+         FROM w
+         RETURNING id, user_id, params)
+       INSERT INTO job_executions (job_id, user_id, scheduled_at)
+       SELECT j.id, j.user_id, $1::timestamptz + r.due_seconds * interval '1 second'
+       FROM j JOIN w ON w.id = (j.params ->> 'watchId')::uuid JOIN r ON r.address = w.page_address`,
+      [base, column('subject'), column('address'), column('host'), column('price'), column('method'), column('dueSeconds'), CHECK_INTERVAL_MINUTES],
     );
   }
   return { users, deleted };

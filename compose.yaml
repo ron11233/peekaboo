@@ -12,7 +12,9 @@ x-database-settings: &database-settings
   DATABASE_PASSWORD: ${DATABASE_PASSWORD:-peekaboo}
   DATABASE_NAME: ${DATABASE_NAME:-peekaboo}
 
-# The first Check queue: its address, and the local queue's endpoint and dummy credentials.
+# The first-check queue: its address, and the local queue's endpoint and dummy credentials. The
+# scheduler sends to it too: a first-check execution that the API did not send itself, such as one
+# the migration to jobs planned for a Pending Watch.
 # A deployment sets the real address and uses its own AWS credentials, without SQS_ENDPOINT.
 x-queue-settings: &queue-settings
   FIRST_CHECK_QUEUE_URL: http://localstack:4566/000000000000/first-check
@@ -21,8 +23,8 @@ x-queue-settings: &queue-settings
   AWS_ACCESS_KEY_ID: test
   AWS_SECRET_ACCESS_KEY: test
 
-# The queues of scheduled Checks, one for each reading method: for the scheduler, which fills both,
-# and for the check worker of each.
+# The queues of page-check jobs, one for each reading method: for the scheduler, which fills both,
+# and for the worker pool of each.
 x-plain-check-settings: &plain-check-settings
   PLAIN_CHECK_QUEUE_URL: http://localstack:4566/000000000000/plain-check
 
@@ -141,7 +143,8 @@ services:
         - action: rebuild
           path: ./server/package-lock.json
 
-  # Every minute, sends a job for each due Active Watch. Same image as the API, no port. Run one
+  # Every minute, sends each execution of a job due within the look-ahead to its queue, delayed until
+  # its time, and plans the next one of a recurring job. Same image as the API, no port. Run one
   # scheduler run on demand with `docker compose run --rm scheduler npm run scheduler:once`.
   scheduler:
     build: *server-build

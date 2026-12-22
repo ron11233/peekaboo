@@ -22,8 +22,9 @@ import {
 import { cleanup, sql } from './helpers.mjs';
 import {
   closeQueueClient, createWatchOn, getWatch, html, newSession, setPage, startFirstCheckStack, waitForValue,
-  watchRow,
+  watchRow, watchView,
 } from './first-check-helpers.mjs';
+import { jobIdOf, setDue } from './scheduler-helpers.mjs';
 
 let stack;
 const started = () => (stack ??= startFirstCheckStack());
@@ -59,9 +60,12 @@ async function newWatch(session, assignments) {
 const pending = (session, value = '19.99 EUR') =>
   newWatch(session, `observed_value = '${value.replaceAll("'", "''")}'`);
 const noValue = (session) => newWatch(session);
-const active = (session) =>
-  newWatch(session, `status = 'active', observed_value = 'new value', baseline = 'old value',
-    confirmed_at = now() - interval '3 hours', next_due_at = now() + interval '7 minutes'`);
+async function active(session) {
+  const id = await newWatch(session, `status = 'active', observed_value = 'new value', baseline = 'old value',
+    confirmed_at = now() - interval '3 hours'`);
+  await setDue(id, `now() + interval '7 minutes'`);
+  return id;
+}
 const broken = (session) => newWatch(session, `status = 'broken', observed_value = '19.99 EUR'`);
 
 // Seconds since 1970, from the database clock that the service uses.
@@ -70,7 +74,10 @@ const dbNow = async () => Number((await sql('select extract(epoch from clock_tim
 const CLOCK_SLACK_MS = 1000;
 async function timesOf(id) {
   const [line] = await sql(
-    `select extract(epoch from confirmed_at), extract(epoch from next_due_at) from watches where ${byId(id)}`,
+    // The first execution of the Watch's page-check job: the scheduler may already have sent it, up to
+    // 5 minutes early, and planned the next.
+    `select extract(epoch from confirmed_at), extract(epoch from (
+       select min(scheduled_at) from job_executions where job_id = ${jobIdOf(id)})) from watches where ${byId(id)}`,
   );
   const [confirmed, due] = line.split('|').map((value) => Number(value) * 1000);
   return { confirmed, due };

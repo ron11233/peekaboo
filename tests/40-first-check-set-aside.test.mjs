@@ -14,7 +14,7 @@ import {
   deadJobs, jobCount, waitForDeadLetter, withRefusedSave, withShortWait,
 } from './dead-letter-helpers.mjs';
 import {
-  closeQueueClient, html, sendJob, setPage, shopRequests, startFirstCheckStack, waitForQueueEmpty, watchRow,
+  closeQueueClient, html, sendFirstCheckMessage, sendJob, setPage, shopRequests, startFirstCheckStack, waitForQueueEmpty, watchRow,
 } from './first-check-helpers.mjs';
 import { cleanup, logs, sleep, waitFor } from './helpers.mjs';
 import { closeSchedulerQueueClient, insertWatch } from './scheduler-helpers.mjs';
@@ -55,13 +55,13 @@ for (const [what, column, options] of [
     await withShortWait(FIRST, async () => {
       await withRefusedSave(saving(id, column), async () => {
         const before = await watchRow(id);
-        await sendJob(id);
+        const job = await sendJob(id);
         await waitForDeadLetter(FIRST);
         assert.equal(await requestCount(page), TRIES, 'the job was not delivered 4 times');
         await pastAnotherTry();
         assert.equal(await requestCount(page), TRIES, 'the set-aside job was delivered again');
         assert.equal(await jobCount(FIRST), 0);
-        assert.deepEqual(await deadJobs(FIRST), [{ watchId: id }]);
+        assert.deepEqual(await deadJobs(FIRST), [job]);
         await assertUntouched(id, before);
       });
     });
@@ -108,8 +108,8 @@ test('[R9] a malformed first Check job is still dropped with a warning, not dead
     // The worker logs under its own name; each malformed job gives one warning.
     const warnings = async () => (await logs('worker')).split('\n').filter((line) => line.includes('WARN')).length;
     const before = await warnings();
-    await sendJob('not-an-id');
-    await sendJob(null);
+    await sendFirstCheckMessage({ executionId: 'not-an-id', attempt: 1 });
+    await sendFirstCheckMessage({ executionId: null, attempt: 1 });
     await waitFor('two warnings', async () => (await warnings()) >= before + 2, 60_000);
     await waitForQueueEmpty();
     await pastAnotherTry();
@@ -123,9 +123,9 @@ test('[R14] an error of the reader that is not a page problem gives no reason, a
   const id = await pendingWatch(NOT_AN_ADDRESS);
   await withShortWait(FIRST, async () => {
     const before = await watchRow(id);
-    await sendJob(id);
+    const job = await sendJob(id);
     await waitForDeadLetter(FIRST);
-    assert.deepEqual(await deadJobs(FIRST), [{ watchId: id }]);
+    assert.deepEqual(await deadJobs(FIRST), [job]);
     await assertUntouched(id, before);
   });
 });

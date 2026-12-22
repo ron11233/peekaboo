@@ -13,9 +13,9 @@
 //     only the User's own
 // R7  SECOND_LOOK_DELAY_SECONDS takes whole seconds from 0 to 900; the check worker refuses to start
 //     on anything else
-// R8  the second look is a delayed job {watchId, dueAt, secondLook: true} on the same queue: nothing
-//     is recorded before it, and the worker is free meanwhile
-// R9  a job whose secondLook is not true is dropped with a warning
+// R8  the second look is a delayed job {executionId, attempt, step: 2} on the same queue, the next step
+//     of the same execution: nothing is recorded before it, and the worker is free meanwhile
+// R9  a job whose step is not a whole number of at least 1 is dropped with a warning
 // R10 an unreadable second look records one "failed" Check and the job is deleted
 // R11 a Change is recorded only with a newly inserted Check: a second delivery changes nothing
 // R12 a second-look job for a Watch that is gone or not Active records nothing and is deleted
@@ -36,8 +36,8 @@ import {
   watchRow, withShop,
 } from './first-check-helpers.mjs';
 import {
-  ago, checksOf, closeSchedulerQueueClient, dueText, idOf, insertWatch, plainQueueCounts, plainQueueUrl,
-  resetState, sameInstant, sendPlainJob, takeJobs, waitForPlainQueueEmpty,
+  ago, checksOf, closeSchedulerQueueClient, executionDue, executionFor, idOf, insertWatch, nextStepOf,
+  plainQueueCounts, plainQueueUrl, resetState, sameInstant, sendPlainJob, takeJobs, waitForPlainQueueEmpty,
 } from './scheduler-helpers.mjs';
 
 // A setting from the developer's shell must not change what the tests see.
@@ -126,10 +126,9 @@ async function watchOnPage(markup, baseline, options = {}) {
 const watchShowing = (value, baseline, options) => watchOnPage(`<span id="t">${value}</span>`, baseline, options);
 const flip = (page, value) => setPage(shop(value), { path: page.path });
 
-const jobFor = async (id) => ({ watchId: id, dueAt: await dueText(id) });
-const secondJobFor = async (id) => ({ ...(await jobFor(id)), secondLook: true });
-const nextDue = async (id) =>
-  sql(`update watches set next_due_at = next_due_at + interval '15 minutes' where ${idOf(id)}`);
+// The message of the Watch's planned execution, at its due time, or of a new one due now.
+const jobFor = (id) => executionFor(id);
+const secondJobFor = async (id) => nextStepOf(await jobFor(id));
 
 const checksAfter = (id, count, timeout = 30_000) =>
   waitFor(`${count} Check(s) of ${id}`, async () => {
@@ -181,8 +180,8 @@ test('[R1][R3][R16] a value that differs on both looks is read twice, about 3 s 
   await fresh();
   const same = await watchShowing('kept', 'kept');
   const differs = await watchShowing('21.50 EUR', '19.99 EUR', { observed: 'something else' });
-  const watchBefore = await watchRow(differs.id);
   const job = await jobFor(differs.id);
+  const watchBefore = await watchRow(differs.id);
   await sendPlainJob(await jobFor(same.id));
   await sendPlainJob(job);
   const first = await requestSeen(differs.page, 1);
@@ -193,7 +192,8 @@ test('[R1][R3][R16] a value that differs on both looks is read twice, about 3 s 
   const checks = await checksAfter(differs.id, 1);
   await waitForPlainQueueEmpty();
   assert.deepEqual(results(await checksOf(differs.id)), [['changed', '21.50 EUR']]);
-  assert.ok(await sameInstant(checks[0].due_at, job.dueAt), `due_at ${checks[0].due_at} is not ${job.dueAt}`);
+  const due = await executionDue(job.executionId);
+  assert.ok(await sameInstant(checks[0].due_at, due), `due_at ${checks[0].due_at} is not ${due}`);
   assert.deepEqual(pairs(await changesOf(differs.id)), [['19.99 EUR', '21.50 EUR']]);
   const watchAfter = await watchRow(differs.id);
   assert.equal(watchAfter.baseline, '21.50 EUR');
@@ -283,14 +283,14 @@ test('[R11] the same second-look job delivered twice leaves one Check and one Ch
 
   await flip(page, 'C');
   await sendPlainJob(job);
-  await requestSeen(page);
   await waitForPlainQueueEmpty();
+  // Its execution has succeeded: the copy is dropped before the page is read.
+  assert.equal(await requestCount(page), 0, 'a handled execution was run again');
   assert.deepEqual(results(await checksOf(id)), [['changed', 'B']]);
   assert.deepEqual(pairs(await changesOf(id)), [['A', 'B']]);
   assert.deepEqual(await valuesOfWatch(id), { baseline: 'B', observed: 'B' });
 
-  // The job of a later due time is a new Check.
-  await nextDue(id);
+  // The job of a later due time (a new execution, due now) is a new Check.
   await sendPlainJob(await secondJobFor(id));
   await checksAfter(id, 2);
   assert.deepEqual(pairs(await changesOf(id)), [['A', 'B'], ['B', 'C']]);
@@ -300,7 +300,7 @@ test('[R11] a due time that already has a Check gets no Change and keeps its Bas
   await fresh();
   const { id } = await watchShowing('B', 'A');
   const job = await secondJobFor(id);
-  await sql(`insert into checks (watch_id, due_at, result, value) values ('${id}', '${job.dueAt}', 'unchanged', 'A')`);
+  await sql(`insert into checks (watch_id, due_at, result, value) values ('${id}', '${await executionDue(job.executionId)}', 'unchanged', 'A')`);
   await sendPlainJob(job);
   // A job of another Watch, handled after it, shows that the worker has run.
   await aChange();
@@ -318,7 +318,7 @@ test('[R12] a second-look job for a Watch that is gone, Pending or Broken record
   const pending = await watchShowing('new', 'old', { status: 'pending', due: ago('3 minutes') });
   const broken = await watchShowing('new', 'old', { status: 'broken', due: ago('3 minutes') });
   for (const job of [goneJob, await secondJobFor(pending.id), await secondJobFor(broken.id),
-    { watchId: randomUUID(), dueAt: goneJob.dueAt, secondLook: true }]) {
+    { executionId: randomUUID(), attempt: 1, step: 2 }]) {
     await sendPlainJob(job);
   }
   await aChange();
@@ -414,22 +414,22 @@ test('[R14] when saving the new Baseline fails, no Check and no Change are saved
   await purge();
 });
 
-test('[R9] a job whose secondLook is not true is dropped with a warning, while true is handled', async () => {
+test('[R9] a job whose step is not a whole number of at least 1 is dropped with a warning, while 2 is handled', async () => {
   await fresh();
   const dropped = [];
-  for (const secondLook of [false, 'true', 1, null]) {
+  for (const step of [0, '2', 1.5, null]) {
     const { id } = await watchShowing('same', 'same');
-    dropped.push({ id, job: { ...(await jobFor(id)), secondLook } });
+    dropped.push({ id, job: { ...(await jobFor(id)), step } });
   }
   const warnings = async () => (await logs('check-worker')).split('\n').filter((line) => line.includes('WARN')).length;
   const before = await warnings();
   for (const { job } of dropped) await sendPlainJob(job);
   await waitForPlainQueueEmpty();
   for (const { id, job } of dropped) {
-    assert.deepEqual(await checksOf(id), [], `a job with secondLook ${JSON.stringify(job.secondLook)} was handled`);
+    assert.deepEqual(await checksOf(id), [], `a job with step ${JSON.stringify(job.step)} was handled`);
   }
   assert.ok((await warnings()) - before >= dropped.length, 'not every dropped job gave a warning');
-  // With true the job is handled.
+  // With step 2 the job is handled.
   await aChange();
 });
 
@@ -480,7 +480,6 @@ test('[R6] after a Change the list shows the new value and the Change, after a s
     'another User sees the Change');
 
   await flip(page, 'third value');
-  await nextDue(id);
   await sendPlainJob(await jobFor(id));
   await checksAfter(id, 2);
   list = await listOf(owner);
@@ -553,7 +552,7 @@ test('[R15] the changes table has the Watch, both values and a time, an index on
 
 // The delay ---------------------------------------------------------------------------------------
 
-test('[R8] the second look is a delayed job {watchId, dueAt, secondLook: true}: nothing is recorded before it and the worker is free meanwhile', async () => {
+test('[R8] the second look is a delayed job {executionId, attempt, step: 2}: nothing is recorded before it and the worker is free meanwhile', async () => {
   await fresh(30);
   const differs = await watchShowing('new', 'old');
   const job = await jobFor(differs.id);
@@ -575,7 +574,7 @@ test('[R8] the second look is a delayed job {watchId, dueAt, secondLook: true}: 
   await waitFor('the delayed job to become visible', async () => (await plainQueueCounts()).waiting === 1, 50_000);
   // The stopped worker's last poll has ended long before the job became visible.
   const bodies = await takeJobs();
-  assert.deepEqual(bodies.map((body) => JSON.parse(body)), [{ ...job, secondLook: true }]);
+  assert.deepEqual(bodies.map((body) => JSON.parse(body)), [{ ...job, step: 2 }]);
 });
 
 test('[R2] with no setting the second look comes after 10 seconds', async () => {

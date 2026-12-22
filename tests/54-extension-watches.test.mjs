@@ -38,6 +38,7 @@ import {
 import {
   closeQueueClient, html, setPage, watchRow, withShop,
 } from './first-check-helpers.mjs';
+import { setDue } from './scheduler-helpers.mjs';
 import {
   cleanup, composeOk, down, path, sleep, sql, waitFor, waitForHealth, withSettings,
 } from './helpers.mjs';
@@ -237,17 +238,20 @@ async function newWatch(session, address, assignments) {
 const ago = (minutes) => `created_at = now() - interval '${minutes} minutes'`;
 const value = (text) => (text === null ? 'observed_value = null' : `observed_value = ${literal(text)}`);
 
-const active = (session, address, { observed = '£19.99', minutes = 10 } = {}) =>
-  newWatch(session, address, `status = 'active', failure_reason = null, ${value(observed)},
-    baseline = ${literal(observed)}, confirmed_at = now() - interval '3 hours',
-    next_due_at = now() + interval '1 day', ${ago(minutes)}`);
+// Its page-check job is due in a day, so that the scheduler leaves it alone.
+async function active(session, address, { observed = '£19.99', minutes = 10 } = {}) {
+  const id = await newWatch(session, address, `status = 'active', failure_reason = null, ${value(observed)},
+    baseline = ${literal(observed)}, confirmed_at = now() - interval '3 hours', ${ago(minutes)}`);
+  await setDue(id, `now() + interval '1 day'`);
+  return id;
+}
 const pending = (session, address, { reason = null, observed = null, minutes = 10 } = {}) =>
   newWatch(session, address, `failure_reason = ${reason === null ? 'null' : literal(reason)}, ${value(observed)},
     ${ago(minutes)}`);
 const broken = (session, address, { reason = 'page_gone', observed = '£19.99', minutes = 10 } = {}) =>
   newWatch(session, address, `status = 'broken', failure_reason = ${reason === null ? 'null' : literal(reason)},
     ${value(observed)}, baseline = ${literal(observed ?? 'x')}, confirmed_at = now() - interval '3 hours',
-    failure_count = 5, next_due_at = null, ${ago(minutes)}`);
+    ${ago(minutes)}`);
 
 const addChange = (id, oldValue, newValue, at) =>
   sql(`insert into changes (watch_id, old_value, new_value, created_at)

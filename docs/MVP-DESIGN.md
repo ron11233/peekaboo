@@ -20,55 +20,67 @@ Design target: 10,000 active Watches (about 11 Checks per second).
 
 ## Architecture
 
+A job scheduler with one kind of work so far: checking a page.
+
 ```
-Extension ──► API ──────────────────────────────► Postgres (RDS)
-               └─► first-check queue ─┐             ▲   ▲   ▲
-                                      │             │   │   │
-Scheduler ──── due Watches ◄──────────┼─────────────┘   │   │
-   ├─► plain-request queue ───────────┤                 │   │
-   └─► browser queue ─────────────────┤                 │   │
-                                      ▼                 │   │
-                        Workers ──► website             │   │
-                           └──── results, Alerts ───────┘   │
-                                                            │
-                        Alert sender ──── outbox ───────────┘
+Extension ──► API (Jobs Service) ──── jobs, executions ───► Postgres (RDS)
+               └─► first-check queue ─┐                        ▲   ▲   ▲
+                                      │                        │   │   │
+Scheduler ◄── executions due within 5 min ─────────────────────┘   │   │
+   ├─► first-check queue ─────────────┤                            │   │
+   ├─► plain-check queue ─────────────┤   (delayed until due)      │   │
+   └─► browser-check queue ───────────┤                            │   │
+                                      ▼                            │   │
+          Worker pools (one per queue) ──► task ──► website        │   │
+             └──── execution status, results, Alerts ──────────────┘   │
+                                                                       │
+                        Alert sender ──── outbox ──────────────────────┘
                            └─► SES ──► user
 
 Each queue has a dead-letter queue.
 ```
 
-One NestJS and TypeScript codebase, run as separate ECS Fargate services: API, scheduler, plain-request workers, browser workers, Alert sender.
+| Part | Role |
+|---|---|
+| Jobs (`jobs`) | What to run: task, parameters, interval (none for a one-off job), queue, rate-limit key, status |
+| Executions (`job_executions`) | Each run of a job: due time, status (pending, queued, running, retrying, succeeded, failed, skipped), attempt, worker |
+| Jobs Service | Creates a job with its first execution; the API calls it when a Watch is created or confirmed |
+| Scheduler | Every minute, sends the executions due within its look-ahead to their queue, delayed until due, and plans the next run of each recurring job |
+| Worker pools | One per queue, generic: run the execution's task, record its outcome, retry with backoff |
+| Tasks | `first-check` (one-off) and `page-check` (every 15 minutes); a new kind of work is a new task |
+
+One NestJS and TypeScript codebase, run as separate ECS Fargate services: API, scheduler, the three worker pools, Alert sender. See [ADR 0002](adr/0002-checks-as-jobs-of-a-job-scheduler.md).
 
 ## Flows
 
 ### Create a Watch
 1. The extension builds one selector (ID or data attribute preferred over position) and also saves the other candidate selectors for later use.
 2. The API checks the user's limits while locking the user row: 20 Pending or Active Watches, 10 creations per hour.
-3. It saves a Pending Watch and queues a job on the first-check queue. If queuing fails, the request fails.
+3. It saves a Pending Watch with a one-off `first-check` job and its execution, and sends the execution to the first-check queue. If sending fails, the request fails.
 4. A worker tries a plain request, and uses the browser if the element is not there. The method is then fixed for the Watch.
-5. The extension polls until the value is ready. The user confirms, and the Watch becomes Active with that Baseline. If the value cannot be read, the user is told why.
+5. The extension polls until the value is ready. The user confirms, and the Watch becomes Active with that Baseline and gets a recurring `page-check` job, first due at a random time within 15 minutes. If the value cannot be read, the user is told why.
 
 ### Schedule
 Runs every minute.
 1. Claim the minute in a one-row scheduler record, so only one scheduler works per minute.
-2. In small batches, each in its own transaction: lock due Active Watches with `FOR UPDATE SKIP LOCKED`, oldest first.
+2. In small batches, each in its own transaction: lock planned executions of active jobs due within the look-ahead (5 minutes) with `FOR UPDATE SKIP LOCKED`, oldest first. A partial index on the due time of planned executions finds them.
 3. Take at most 60 per website per run, with SQS delays of 0 to 59 seconds.
-4. Send to SQS, set the next due time for the jobs that were sent, then commit.
+4. Send each to its job's queue, delayed until its due time; mark it queued and plan the job's next execution, then commit.
 
-A job carries the Watch's original due time. A crash after sending causes a duplicate, never a lost Check. `idle_in_transaction_session_timeout` and a send timeout bound the transaction.
+A message carries only the execution's ID and attempt; the execution holds the original due time. A crash after sending causes a duplicate, never a lost Check. `idle_in_transaction_session_timeout` and a send timeout bound the transaction.
 
 ### Check
 1. Load the page and read the element, using the Watch's method. The selector must match exactly one element.
 2. If the text differs from the Baseline, wait 10 seconds and load again.
-3. In one transaction: lock the Watch row **first**, ignore the job if it is not newer than the last one used, insert the Check (unique on `watch_id, due_at`), then apply the result.
-4. Delete the job from the queue.
+3. In one transaction: lock the job, then the execution, then the Watch; ignore the execution if it was handled already or is not newer than the job's last run, insert the Check (unique on `watch_id, due_at`), then apply the result and the execution's status.
+4. Delete the message from the queue.
 
 | Result | Effect |
 |---|---|
-| Same as Baseline | Reset the failure count |
+| Same as Baseline | Execution succeeded; the next starts again at attempt 1 |
 | Differs on both looks | Save a Change with the latest value, update the Baseline, add an Alert |
 | Back to Baseline on the second look | Nothing changes |
-| Page problem (either look) | Failure: retry after 15 min, 1 h, 4 h, 12 h; the 5th in a row makes the Watch Broken and adds an Alert with the reason |
+| Page problem (either look) | Failure: the execution is retried after 15 min, 1 h, 4 h, 12 h; the 5th in a row fails the job, makes the Watch Broken and adds an Alert with the reason |
 | Our own error | Nothing saved; SQS redelivers, then dead-letter queue and operator alarm |
 
 Failures are classified as page gone, blocked, unreachable or element not found. A timeout counts as a page problem.
@@ -83,7 +95,9 @@ One Alert per transaction: lock an unsent row with `SKIP LOCKED`, send through S
 | Table | Holds | Retention |
 |---|---|---|
 | `users` | Google identity, limits | |
-| `watches` | URL, selectors, method, Baseline, status, interval, next due time, failure count, last due time used | Until deleted |
+| `watches` | URL, selectors, method, Baseline, status | Until deleted |
+| `jobs` | Task, parameters, interval, queue, rate-limit key, status, last run | Life of the Watch; one-off jobs 7 days |
+| `job_executions` | Job, due time, status, attempt, worker, error, times | Planned ones until run; others 7 days |
 | `checks` | Watch, due time, result, value | 7 days, deleted in small batches |
 | `changes` | Old value, new value, time | Life of the Watch |
 | `alerts` | Watch, type, sent time, attempts | Life of the Watch |

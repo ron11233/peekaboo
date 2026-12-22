@@ -32,6 +32,7 @@ import {
 import { closeDeadLetterClient } from './dead-letter-helpers.mjs';
 import { closeQueueClient, html, waitForQueueEmpty, watchRow } from './first-check-helpers.mjs';
 import { composeOk, sql, trySql } from './helpers.mjs';
+import { setFailureCount } from './failure-helpers.mjs';
 import { checksOf, closeSchedulerQueueClient, insertWatch } from './scheduler-helpers.mjs';
 
 const MIB = 1024 * 1024;
@@ -249,7 +250,7 @@ test('[R8][R9] the 5th page_too_large in a row makes the Watch Broken, and its e
   await quietScheduler();
   const baseline = `last value ${randomUUID()}`;
   const id = await insertMethodWatch('plain', { address: await page({ padBytes: 6 * MIB }), baseline });
-  await sql(`update watches set failure_count = 4 where id = '${id}'`);
+  await setFailureCount(id, 4);
   await sendTo(PLAIN, await jobFor(id));
   await waitForEmpty(PLAIN);
   assert.equal((await checksOf(id)).length, 1);

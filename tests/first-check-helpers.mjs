@@ -118,8 +118,32 @@ export async function waitForValue(session, id, timeout = 60_000) {
 }
 
 const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
+// A Watch's row, with two fields its page-check job holds as if they were columns of the Watch:
+// next_due_at, the time of its planned execution, and failure_count, its Failures in a row (see
+// failureCount in failure-helpers.mjs).
+// The Failures in a row of a job (SQL, with `job` the SQL of its ID): from its execution with the
+// latest activity, leaving out planned and skipped ones. One being retried, sent or run has failed
+// one attempt less than its attempt, one that failed for good as many, one that succeeded none.
+export const failuresOfJob = (job) => `coalesce((select case e.status when 'failed' then e.attempt
+      when 'succeeded' then 0 else e.attempt - 1 end
+    from job_executions e where e.job_id = ${job} and e.status not in ('pending', 'skipped')
+    order by coalesce(e.finished_at, e.started_at, e.queued_at, e.created_at) desc limit 1), 0)`;
+
+// A Watch's row, with two fields its page-check job holds as if they were columns of the Watch:
+// next_due_at, the time of its planned execution, and failure_count, its Failures in a row.
+export const watchView = (where) => `select w.*,
+    (select e.scheduled_at from jobs j join job_executions e on e.job_id = j.id
+     where j.task_id = 'page-check' and j.params @> jsonb_build_object('watchId', w.id::text)
+       and e.status in ('pending', 'retrying') order by e.scheduled_at limit 1) as next_due_at,
+    ${failuresOfJob(`(select j.id from jobs j where j.task_id = 'page-check'
+      and j.params @> jsonb_build_object('watchId', w.id::text))`)} as failure_count
+  from watches w where ${where}`;
+
 export async function watchRow(id) {
-  const [row] = await sql(`select row_to_json(w) from watches w where id = ${literal(id)}`);
+  // On an older schema, left by a test that reverts migrations, the row has these columns itself.
+  const withJobs = (await sql(`select to_regclass('public.jobs') is not null`))[0] === 't';
+  const where = `id = ${literal(id)}`;
+  const [row] = await sql(`select row_to_json(v) from (${withJobs ? watchView(where) : `select * from watches where ${where}`}) v`);
   return row === undefined ? undefined : JSON.parse(row);
 }
 
@@ -177,8 +201,24 @@ export async function peekJobBodies() {
   return Messages.map((message) => message.Body);
 }
 
+// Sends the message of a new first-check execution of the Watch, as Create Watch does, and returns it. For a Watch
+// that does not exist, the message of an execution that does not exist.
 export async function sendJob(watchId) {
-  await send(new SendMessageCommand({ QueueUrl: await queueUrl(), MessageBody: JSON.stringify({ watchId }) }));
+  const [made] = await sql(`with j as (
+      insert into jobs (task_id, user_id, params, queue)
+      select 'first-check', user_id, jsonb_build_object('watchId', id), 'first-check' from watches where id = ${literal(watchId)}
+      returning id, user_id),
+    e as (
+      insert into job_executions (job_id, user_id, scheduled_at, status, queued_at)
+      select id, user_id, now(), 'queued', now() from j returning id)
+    select id from e`);
+  return sendFirstCheckMessage({ executionId: made ?? randomUUID(), attempt: 1 });
+}
+
+// Sends any message, valid or not, to the first-check queue, and returns it.
+export async function sendFirstCheckMessage(message) {
+  await send(new SendMessageCommand({ QueueUrl: await queueUrl(), MessageBody: JSON.stringify(message) }));
+  return message;
 }
 
 // Signs in a new User of test mode.

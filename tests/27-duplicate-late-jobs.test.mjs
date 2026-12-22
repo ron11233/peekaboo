@@ -5,11 +5,12 @@
 // To act between a page load and the save, a test locks the row first, waits until the app is waiting
 // for that lock, and only then releases it.
 //
-// R1  the result is saved in one transaction that locks the Watch first and uses the status read under
-//     it; "last used" is saved with the Check or not at all
-// R2  a job whose due time is not newer than the last one used records nothing and makes no Change,
-//     compared to the microsecond, and its job is deleted
-// R3  "last used" moves only when a Check is recorded
+// R1  the result is saved in one transaction that locks the job, then the Watch, and uses the status
+//     read under it; the execution's new status is saved with the Check or not at all
+// R2  an execution older than one of the same job that has finished records nothing and makes no
+//     Change, compared to the microsecond, and its job is deleted; a first look is dropped before the
+//     page is read; a finished execution delivered again is dropped
+// R3  only an execution that finished counts as newer
 // R4  a Baseline that changed while the page was loading gives a second look, not an "unchanged" Check
 // R6  a job delivered twice has one effect
 // R7  a first look more than 15 minutes old loads no page, records nothing, is logged and deleted;
@@ -35,12 +36,12 @@ import {
 } from './helpers.mjs';
 import {
   PLAIN_POLL_LEFTOVER, closeQueueClient, createWatchOn, html, sendJob, setPage, shopRequests,
-  startFirstCheckStack, waitForQueueEmpty, watchRow, withShop,
+  startFirstCheckStack, waitForQueueEmpty, watchRow, watchView, withShop,
 } from './first-check-helpers.mjs';
 import {
-  checksOf, clearSchedulerRecord, closeSchedulerQueueClient, dueText, idOf, insertDueSeries, insertWatch,
-  plainQueueCounts, plainQueueUrl, resetState, runSchedulerOk, sameInstant, sendPlainJob, takeJobs,
-  waitForPlainQueueEmpty,
+  checksOf, clearSchedulerRecord, closeSchedulerQueueClient, createJobOf, dueText, executionDue, executionFor,
+  idOf, insertDueSeries, insertWatch, jobIdOf, plainQueueCounts, plainQueueUrl, plannedOf, resetState,
+  runSchedulerOk, sameInstant, sendPlainJob, takeJobs, waitForPlainQueueEmpty, watchOfMessage,
 } from './scheduler-helpers.mjs';
 
 // A setting from the developer's shell must not change what the tests see.
@@ -185,9 +186,25 @@ const timeText = async (expression) => (await sql(`select to_json(${expression})
 const dueAgo = (interval) => timeText(`now() - interval '${interval}'`);
 const shifted = (time, interval) => timeText(`'${time}'::timestamptz + interval '${interval}'`);
 
-const jobFor = async (id) => ({ watchId: id, dueAt: await dueText(id) });
-const firstLook = (id, dueAt) => ({ watchId: id, dueAt });
-const secondLook = (id, dueAt) => ({ watchId: id, dueAt, secondLook: true });
+const jobFor = (id) => executionFor(id);
+// The message of the Watch's execution due at `dueAt`: the one it has at that time, made ready to send
+// if it is planned, or a new one.
+async function firstLook(id, dueAt) {
+  const job = await createJobOf(id);
+  const [existing] = await sql(`select row_to_json(e) from job_executions e
+    where job_id = '${job}' and scheduled_at = '${dueAt}'::timestamptz`);
+  if (existing) {
+    const { id: executionId, attempt, status } = JSON.parse(existing);
+    if (status === 'pending' || status === 'retrying') {
+      await sql(`update job_executions set status = 'queued' where id = '${executionId}'`);
+    }
+    return { executionId, attempt };
+  }
+  const [made] = await sql(`insert into job_executions (job_id, user_id, scheduled_at, status)
+    select id, user_id, '${dueAt}'::timestamptz, 'queued' from jobs where id = '${job}' returning id`);
+  return { executionId: made, attempt: 1 };
+}
+const secondLook = async (id, dueAt) => ({ ...(await firstLook(id, dueAt)), step: 2 });
 
 // Sends the job and waits until nothing is left on the queue, a second look included.
 async function deliver(job, timeout = 45_000) {
@@ -223,24 +240,24 @@ test('[R2] an "unchanged" first look not newer than the last one used records no
   const used = await shifted(base, '200 microseconds');
   const newer = await shifted(base, '300 microseconds');
 
-  await deliver(firstLook(id, used));
+  await deliver(await firstLook(id, used));
   await assertDueTimes(id, [used], 'the first job was not recorded');
 
   for (const [name, dueAt] of [['100 microseconds older', older], ['1 minute older', await shifted(base, '-1 minute')]]) {
     await flip(page, 'same');
-    await deliver(firstLook(id, dueAt));
-    assert.equal(await requestCount(page), 1, `${name}: the page is read, the job is judged when saving`);
+    await deliver(await firstLook(id, dueAt));
+    assert.equal(await requestCount(page), 0, `${name}: an outdated first look is dropped before the page is read`);
     await assertDueTimes(id, [used], `a job that is ${name} was recorded`);
   }
 
-  await deliver(firstLook(id, newer));
+  await deliver(await firstLook(id, newer));
   await assertDueTimes(id, [used, newer], 'a job newer by microseconds was not recorded');
 
-  // Without its Check (old Checks are deleted one day), only "last used" can stop the same job.
+  // Without its Check (old Checks are deleted one day), the execution's status stops the same job.
   await sql(`delete from checks where watch_id = '${id}'`);
   await flip(page, 'same');
-  await deliver(firstLook(id, newer));
-  assert.equal(await requestCount(page), 1, 'the repeated job was not handled');
+  await deliver(await firstLook(id, newer));
+  assert.equal(await requestCount(page), 0, 'the repeated job read the page');
   await assertDueTimes(id, [], 'a job equal to the last one used was recorded');
 });
 
@@ -249,7 +266,7 @@ test('[R2] a second look not newer than the last one used records nothing and ma
   const { id, page } = await watchShowing('B', 'A');
   const used = await dueAgo('5 minutes');
   const older = await shifted(used, '-1 minute');
-  await deliver(secondLook(id, used));
+  await deliver(await secondLook(id, used));
   assert.deepEqual(pairs(await changesOf(id)), [['A', 'B']]);
 
   const unchangedAfter = async (message) => {
@@ -258,27 +275,27 @@ test('[R2] a second look not newer than the last one used records nothing and ma
   };
 
   await flip(page, 'C');
-  await deliver(secondLook(id, older));
+  await deliver(await secondLook(id, older));
   assert.equal(await requestCount(page), 1, 'the outdated job was not handled');
   await unchangedAfter('an older second look');
   await assertDueTimes(id, [used], 'an older second look was recorded');
 
-  // An outdated first look may still queue a second look, which is ignored when saving.
+  // An outdated first look is dropped before the page is read.
   await flip(page, 'C');
-  await deliver(firstLook(id, older));
-  assert.ok((await requestCount(page)) >= 1, 'the outdated first look was not handled');
+  await deliver(await firstLook(id, await shifted(used, '-2 minutes')));
+  assert.equal(await requestCount(page), 0, 'the outdated first look read the page');
   await unchangedAfter('an older first look');
   await assertDueTimes(id, [used], 'an older first look was recorded');
 
   await sql(`delete from checks where watch_id = '${id}'`);
   await flip(page, 'C');
-  await deliver(secondLook(id, used));
-  assert.equal(await requestCount(page), 1, 'the repeated job was not handled');
+  await deliver(await secondLook(id, used));
+  assert.equal(await requestCount(page), 0, 'the repeated job read the page');
   await unchangedAfter('a second look equal to the last one used');
   await assertDueTimes(id, [], 'a second look equal to the last one used was recorded');
 
   const newer = await shifted(used, '1 microsecond');
-  await deliver(secondLook(id, newer));
+  await deliver(await secondLook(id, newer));
   assert.deepEqual(pairs(await changesOf(id)), [['A', 'B'], ['B', 'C']], 'a newer job was ignored');
   await assertDueTimes(id, [newer], 'the newer job was not recorded');
 });
@@ -293,7 +310,7 @@ test('[R2][R3] a job that records nothing because its Watch is no longer Active 
   // The Watch stops being Active while the latest job waits to save.
   const holder = await holdRow('watches', id);
   try {
-    await sendPlainJob(secondLook(id, latest));
+    await sendPlainJob(await secondLook(id, latest));
     await waitForLockWaiters(1);
     await holder.release(`update watches set status = 'broken' where ${idOf(id)}`);
   } finally {
@@ -304,12 +321,12 @@ test('[R2][R3] a job that records nothing because its Watch is no longer Active 
 
   await sql(`update watches set status = 'active' where ${idOf(id)}`);
   await flip(page, 'same');
-  await deliver(firstLook(id, middle));
+  await deliver(await firstLook(id, middle));
   await assertDueTimes(id, [middle], 'the job that recorded nothing moved "last used"');
 
   await flip(page, 'same');
-  await deliver(firstLook(id, earliest));
-  assert.equal(await requestCount(page), 1, 'the outdated job was not handled');
+  await deliver(await firstLook(id, earliest));
+  assert.equal(await requestCount(page), 0, 'the outdated job read the page');
   await assertDueTimes(id, [middle], 'a job older than the last one used was recorded');
 });
 
@@ -320,7 +337,7 @@ test('[R6] a differing first-look job delivered twice leaves one Check and one C
   await sendPlainJob(job);
   await sendPlainJob(job);
   await waitForPlainQueueEmpty(60_000);
-  await assertDueTimes(id, [job.dueAt], 'not exactly one Check');
+  await assertDueTimes(id, [await executionDue(job.executionId)], 'not exactly one Check');
   assert.deepEqual(results(await checksOf(id)), [['changed', 'B']]);
   assert.deepEqual(pairs(await changesOf(id)), [['A', 'B']]);
   assert.equal(await baselineOf(id), 'B');
@@ -376,26 +393,27 @@ test('[R4] a Baseline that changed while the page was loading gives a second loo
   await waitForPlainQueueEmpty(60_000);
   assert.equal(await requestCount(page), 2, 'there was no second look');
   assert.deepEqual(results(await checksOf(id)), [['changed', 'A']]);
-  await assertDueTimes(id, [job.dueAt], 'the second look has another due time');
+  await assertDueTimes(id, [await executionDue(job.executionId)], 'the second look has another due time');
   assert.deepEqual(pairs(await changesOf(id)), [['new', 'A']]);
   assert.equal(await baselineOf(id), 'A');
 });
 
-test('[R1][R3] when "last used" cannot be saved, an "unchanged" first look saves no Check and its job stays', async () => {
+test('[R1][R3] when the execution cannot be marked succeeded, an "unchanged" first look saves no Check and its job stays', async () => {
   await fresh();
   const { id, page } = await watchShowing('same', 'same');
   const job = await jobFor(id);
-  await sql(`create function zz_refuse() returns trigger language plpgsql as $$ begin raise exception 'zz refused'; end $$;
-    create trigger zz_refuse before update on watches for each row execute function zz_refuse()`);
+  await sql(`create function zz_refuse() returns trigger language plpgsql as $$
+      begin if new.status = 'succeeded' then raise exception 'zz refused'; end if; return new; end $$;
+    create trigger zz_refuse before update on job_executions for each row execute function zz_refuse()`);
   try {
     await sendPlainJob(job);
     await waitForRead(page);
     await sleep(4000);
-    assert.deepEqual(await checksOf(id), [], 'the Check was saved although the Watch could not be updated');
+    assert.deepEqual(await checksOf(id), [], 'the Check was saved although the execution could not be updated');
     const { waiting, inFlight } = await plainQueueCounts();
     assert.equal(waiting + inFlight, 1, 'the failed job was deleted');
   } finally {
-    await trySql('drop trigger if exists zz_refuse on watches; drop function if exists zz_refuse()');
+    await trySql('drop trigger if exists zz_refuse on job_executions; drop function if exists zz_refuse()');
   }
   await sendPlainJob(job);
   await waitFor('the Check', async () => (await checksOf(id)).length === 1, 30_000);
@@ -412,9 +430,9 @@ test('[R1][R2] with two workers saving at once, the older job sees what the newe
   const holder = await holdRow('watches', id);
   try {
     // The newer job waits for the lock first, so it also gets it first.
-    await sendPlainJob(firstLook(id, newer));
+    await sendPlainJob(await firstLook(id, newer));
     await waitForLockWaiters(1);
-    await sendPlainJob(firstLook(id, older));
+    await sendPlainJob(await firstLook(id, older));
     await waitForLockWaiters(2);
     await holder.release();
   } finally {
@@ -433,11 +451,13 @@ test('[R7][R8] a first look more than 15 minutes old reads no page and records n
   const lateDiffering = await watchShowing('new', 'old');
   const oldSecond = await watchShowing('new', 'old');
   const youngDue = await dueAgo('14 minutes 45 seconds');
-  await sendPlainJob(firstLook(young.id, youngDue));
-  await sendPlainJob(firstLook(late.id, await dueAgo('15 minutes 5 seconds')));
-  await sendPlainJob(firstLook(lateDiffering.id, await dueAgo('3 hours')));
+  await sendPlainJob(await firstLook(young.id, youngDue));
+  late.job = await firstLook(late.id, await dueAgo('15 minutes 5 seconds'));
+  await sendPlainJob(late.job);
+  lateDiffering.job = await firstLook(lateDiffering.id, await dueAgo('3 hours'));
+  await sendPlainJob(lateDiffering.job);
   const oldDue = await dueAgo('2 hours');
-  await sendPlainJob(secondLook(oldSecond.id, oldDue));
+  await sendPlainJob(await secondLook(oldSecond.id, oldDue));
   await waitForPlainQueueEmpty(60_000);
 
   await assertDueTimes(young.id, [youngDue], 'a first look just under 15 minutes old was not handled');
@@ -445,11 +465,12 @@ test('[R7][R8] a first look more than 15 minutes old reads no page and records n
   assert.deepEqual(pairs(await changesOf(oldSecond.id)), [['old', 'new']]);
 
   const output = await logs('check-worker');
-  for (const { id, page } of [late, lateDiffering]) {
+  for (const { id, page, job } of [late, lateDiffering]) {
     assert.equal(await requestCount(page), 0, 'the page of a late job was read');
     assert.deepEqual(await checksOf(id), [], 'a late job was recorded');
     assert.deepEqual(await changesOf(id), []);
-    assert.ok(output.includes(id), 'the skipped job was not logged with its Watch');
+    assert.ok(output.includes(job.executionId), 'the skipped job was not logged with its execution');
+    assert.equal((await sql(`select status from job_executions where id = '${job.executionId}'`))[0], 'skipped');
   }
 });
 
@@ -481,7 +502,7 @@ for (const [name, value, jobOf] of [['an "unchanged" first look', 'old', firstLo
   test(`[R13] a Watch deleted between the page load and the save of ${name} leaves nothing and the job is deleted`, async () => {
     await fresh();
     const { id, page } = await watchShowing(value, 'old');
-    const job = jobOf(id, await dueText(id));
+    const job = await jobOf(id, await dueText(id));
     const errors = (await errorLines('check-worker')).length;
     await deleteWhileSaving(id, () => sendPlainJob(job));
     await assertGoneQuietly(id, 'check-worker', errors, waitForPlainQueueEmpty);
@@ -500,21 +521,24 @@ test('[R13] a Watch deleted between the page load and the save of its first Chec
 
 // Two schedulers and a frozen queue ----------------------------------------------------------------
 
-const dueTimes = () => sql(`select id || ' ' || next_due_at from watches order by id`);
-const jobIds = async () => (await takeJobs()).map((body) => JSON.parse(body).watchId).sort();
+const dueTimes = () => sql(`select id || ' ' || next_due_at from (${watchView('true')}) v order by id`);
+// The Watches of the jobs on the queue, taking them off it.
+const jobIds = async () =>
+  (await Promise.all((await takeJobs()).map((body) => watchOfMessage(JSON.parse(body))))).sort();
+const dueCount = async () => (await sql(`select count(*) from (${watchView('true')}) v where next_due_at <= now()`))[0];
 
 test('[R9] two scheduler runs started together send exactly one job per due Watch', async () => {
   await fresh(0);
   await takeJobs();
   const ids = await insertDueSeries(40);
-  // The Watches stay locked until both runs are at work, so that neither can finish before the other starts.
-  const holder = await holdLock(`lock table watches in exclusive mode;\nselect 'lock-held';`);
+  // The executions stay locked until both runs are at work, so that neither can finish before the other starts.
+  const holder = await holdLock(`lock table job_executions in exclusive mode;\nselect 'lock-held';`);
   let finished = 0;
   let runs = [];
   try {
     runs = [runSchedulerOk(), runSchedulerOk()].map((run) => run.finally(() => (finished += 1)));
     const settled = Promise.allSettled(runs);
-    await waitFor('each run to be waiting for the Watches or done', async () => finished + (await lockWaiters()) >= 2, 90_000);
+    await waitFor('each run to be waiting for the executions or done', async () => finished + (await lockWaiters()) >= 2, 90_000);
     await holder.release();
     await settled;
   } finally {
@@ -522,7 +546,7 @@ test('[R9] two scheduler runs started together send exactly one job per due Watc
   }
   await Promise.all(runs);
   assert.deepEqual(await jobIds(), [...ids].sort());
-  assert.deepEqual(await sql(`select count(*) from watches where next_due_at <= now()`), ['0']);
+  assert.equal(await dueCount(), '0');
 });
 
 test('[R9] a run skips the Watches that another run holds, and sends the others without waiting', async () => {
@@ -554,7 +578,7 @@ test('[R9] a run skips the Watches that another run holds, and sends the others 
   assert.deepEqual(unmoved.sort(), [...held].sort(), 'the held Watches moved, or others did not');
 });
 
-// Runs the scheduler once and notes when each Watch is first named in its output.
+// Runs the scheduler once and notes when each of these IDs is first named in its output.
 function timedRun(ids) {
   return new Promise((resolve) => {
     const child = spawn('docker', composeArgs(
@@ -583,10 +607,12 @@ test('[R10] with the queue frozen each send gives up after about 5 seconds and n
   await takeJobs();
   const ids = await insertDueSeries(3);
   const before = await dueTimes();
+  // The scheduler names the execution it could not send.
+  const executions = await Promise.all(ids.map(async (id) => (await sql(`select ${plannedOf(id)}`))[0]));
   await composeOk(['pause', 'localstack'], { files: withShop() });
   let result;
   try {
-    result = await timedRun(ids);
+    result = await timedRun(executions);
   } finally {
     await composeOk(['unpause', 'localstack'], { files: withShop() });
   }
@@ -635,7 +661,7 @@ async function assertLockLostWhenFrozen(service, table, id, body) {
 test('[R11][R12] a check worker frozen mid-save loses its lock after about 30 seconds, and works again once unfrozen', async () => {
   await fresh();
   const { id } = await watchShowing('B', 'A');
-  const job = secondLook(id, await dueText(id));
+  const job = await secondLook(id, await dueText(id));
   const startedAt = (await inspect('check-worker')).State.StartedAt;
   await assertLockLostWhenFrozen('check-worker', 'watches', id, () => sendPlainJob(job));
   assert.deepEqual(await checksOf(id), [], 'part of the ended transaction was saved');
@@ -682,7 +708,7 @@ test('[R12] the scheduler whose batch the limit ended loses its locks, keeps run
   const ids = await insertDueSeries(10);
   const before = await dueTimes();
   const freeRows = async () => Number((await sql(
-    `select count(*) from (select 1 from watches for update skip locked) free`))[0]);
+    `select count(*) from (select 1 from job_executions where status = 'pending' for update skip locked) free`))[0]);
   let paused = false;
   try {
     // With the queue frozen, 10 sends of 5 s each keep one transaction idle for about 50 s.
@@ -699,7 +725,7 @@ test('[R12] the scheduler whose batch the limit ended loses its locks, keeps run
     await composeOk(['unpause', 'localstack'], { files: withShop() });
     paused = false;
     await waitFor('a later run to send the Watches', async () =>
-      (await sql(`select count(*) from watches where next_due_at <= now()`))[0] === '0', 180_000);
+      (await dueCount()) === '0', 180_000);
     const sent = new Set(await jobIds());
     assert.ok(ids.every((id) => sent.has(id)), 'not every Watch got a job');
     const { State } = await inspect('scheduler');

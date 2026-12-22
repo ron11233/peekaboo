@@ -24,3 +24,18 @@ export function readSpreadDelays(env: NodeJS.ProcessEnv): boolean {
   if (value === 'off') return false;
   throw new Error(`Setting ${SPREAD_DELAYS_SETTING} must be "off" or unset`);
 }
+
+export const LOOKAHEAD_SETTING = 'SCHEDULER_LOOKAHEAD_SECONDS';
+// SQS delays a message by at most 900 seconds. A minute is kept free for the pacing delays.
+export const MAX_LOOKAHEAD_SECONDS = 840;
+const DEFAULT_LOOKAHEAD_SECONDS = 300;
+
+// How far ahead a run looks for executions: they are sent early, with a delay until they are due.
+export function readLookahead(env: NodeJS.ProcessEnv): number {
+  const value = env[LOOKAHEAD_SETTING];
+  if (value === undefined) return DEFAULT_LOOKAHEAD_SECONDS;
+  if (!/^\d+$/.test(value) || Number(value) > MAX_LOOKAHEAD_SECONDS) {
+    throw new Error(`Setting ${LOOKAHEAD_SETTING} must be a whole number of seconds from 0 to ${MAX_LOOKAHEAD_SECONDS}`);
+  }
+  return Number(value);
+}

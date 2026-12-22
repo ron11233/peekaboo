@@ -21,14 +21,14 @@
 // readSpreadDelays(env), with no runtime imports. watches.website is nullable text.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { BROWSER, closeBrowserCheckClient, takeFrom } from './browser-check-helpers.mjs';
+import { BROWSER, PLAIN, closeBrowserCheckClient, purge, takeFrom } from './browser-check-helpers.mjs';
 import {
-  PLAIN_POLL_LEFTOVER, closeQueueClient, createWatchOn, newSession, startFirstCheckStack, withShop,
+  PLAIN_POLL_LEFTOVER, closeQueueClient, createWatchOn, newSession, startFirstCheckStack, watchView, withShop,
 } from './first-check-helpers.mjs';
 import { cleanup, composeOk, path, sleep, sql, withSettings } from './helpers.mjs';
 import {
   clearSchedulerRecord, closeSchedulerQueueClient, insertDueSeries, insertWatch, plainQueueCounts, resetState,
-  runScheduler, runSchedulerOk, takeJobs, theUser,
+  runScheduler, runSchedulerOk, takeJobs, theUser, watchOfMessage,
 } from './scheduler-helpers.mjs';
 
 const SETTING = 'SCHEDULER_SPREAD_DELAYS';
@@ -96,8 +96,9 @@ after(async () => {
 async function fresh() {
   await quiet();
   await resetState();
-  await takeJobs();
-  await takeFrom(BROWSER);
+  // Purged, not taken: a run also sends, delayed, the next executions due within its look-ahead.
+  await purge(PLAIN);
+  await purge(BROWSER);
 }
 
 const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
@@ -108,21 +109,38 @@ const literal = (value) => `'${String(value).replaceAll("'", "''")}'`;
 async function insertOnWebsite(website, count, { hoursAgo = 3, method = 'plain', address } = {}) {
   const methodOf = typeof method === 'function' ? method : () => method;
   const rows = Array.from({ length: count }, (unused, n) => `(${n}, ${literal(methodOf(n))})`).join(', ');
-  return sql(`with i as (
-    insert into watches (user_id, page_address, website, selector, alternative_selectors, status, observed_value,
-      baseline, confirmed_at, next_due_at, reading_method)
-    select ${literal(await theUser())}, ${address ? literal(address) : `'http://${website}/page-' || n`},
-      ${website === null ? 'null' : literal(website)}, '#t', '{}', 'active', 'base', 'base', now() - interval '1 day',
-      date_trunc('second', now()) - interval '${hoursAgo} hours' + n * interval '1 millisecond', m
-    from (values ${rows}) v(n, m) returning id, next_due_at)
-    select id from i order by next_due_at`);
+  // Each with its page-check job, paced by its website (by its address without one), and its planned
+  // execution.
+  return sql(`with src as (
+      select gen_random_uuid() as id, n, m,
+        ${address ? literal(address) : `'http://${website}/page-' || n`} as address,
+        date_trunc('second', now()) - interval '${hoursAgo} hours' + n * interval '1 millisecond' as due
+      from (values ${rows}) v(n, m)),
+    i as (
+      insert into watches (id, user_id, page_address, website, selector, alternative_selectors, status, observed_value,
+        baseline, confirmed_at, reading_method)
+      select id, ${literal(await theUser())}, address, ${website === null ? 'null' : literal(website)}, '#t', '{}',
+        'active', 'base', 'base', now() - interval '1 day', m
+      from src returning id),
+    j as (
+      insert into jobs (task_id, user_id, params, interval_minutes, queue, rate_limit_key)
+      select 'page-check', ${literal(await theUser())}, jsonb_build_object('watchId', src.id), 15,
+        case m when 'browser' then 'browser-check' else 'plain-check' end,
+        ${website === null ? 'src.address' : literal(website)}
+      from src join i on i.id = src.id returning id, user_id, params),
+    e as (
+      insert into job_executions (job_id, user_id, scheduled_at)
+      select j.id, j.user_id, src.due from j join src on src.id = (j.params ->> 'watchId')::uuid
+      returning job_id)
+    select id from src where exists (select 1 from e) order by due`);
 }
 
 const dueTimes = async (ids) =>
-  Object.fromEntries((await sql(`select id || '|' || (to_json(next_due_at) #>> '{}') from watches
+  Object.fromEntries((await sql(`select id || '|' || (to_json(next_due_at) #>> '{}') from (${watchView('true')}) v
     where id = any(array[${ids.map(literal).join(', ')}]::uuid[])`)).map((row) => row.split('|')));
 
-const idsOf = (bodies) => bodies.map((body) => JSON.parse(body).watchId);
+// The Watches of the jobs.
+const idsOf = (bodies) => Promise.all(bodies.map((body) => watchOfMessage(JSON.parse(body))));
 
 // The cap -------------------------------------------------------------------------------------------
 
@@ -133,7 +151,7 @@ test('[R1][R2][R5][R9] 70 due on a.test and 5 due later on b.test: a run sends 6
   const before = await dueTimes([...a, ...b]);
 
   const run = await runSchedulerOk();
-  const sent = idsOf(await takeJobs());
+  const sent = await idsOf(await takeJobs());
   assert.equal(sent.length, 65, 'the run did not send exactly 65 jobs');
   assert.equal(sent.filter((id) => a.includes(id)).length, CAP, 'a.test did not get exactly 60 jobs');
   assert.deepEqual(new Set(sent.filter((id) => b.includes(id))), new Set(b), 'b.test, due after all of a.test, did not get its 5 jobs');
@@ -150,7 +168,7 @@ test('[R1][R2][R5][R9] 70 due on a.test and 5 due later on b.test: a run sends 6
 
   await clearSchedulerRecord();
   await runSchedulerOk();
-  assert.deepEqual(new Set(idsOf(await takeJobs())), new Set(a.slice(CAP)), 'the next run did not send the 10 left over');
+  assert.deepEqual(new Set(await idsOf(await takeJobs())), new Set(a.slice(CAP)), 'the next run did not send the 10 left over');
 });
 
 test('[R3] plain and browser Watches of one website add up to 60 jobs in a run', async () => {
@@ -158,8 +176,8 @@ test('[R3] plain and browser Watches of one website add up to 60 jobs in a run',
   const ids = await insertOnWebsite('c.test', 70, { method: (n) => (n % 2 === 0 ? 'plain' : 'browser') });
   const before = await dueTimes(ids);
   await runSchedulerOk();
-  const plain = idsOf(await takeJobs());
-  const browser = (await takeFrom(BROWSER)).map((job) => job.watchId);
+  const plain = await idsOf(await takeJobs());
+  const browser = await Promise.all((await takeFrom(BROWSER)).map(watchOfMessage));
   assert.ok(plain.length > 0 && browser.length > 0, `plain ${plain.length}, browser ${browser.length}: one method got no job`);
   assert.equal(plain.length + browser.length, CAP, `plain ${plain.length} + browser ${browser.length} is not 60`);
   assert.deepEqual(new Set([...plain, ...browser]), new Set(ids.slice(0, CAP)));
@@ -173,7 +191,7 @@ test('[R8] Watches with no website count as a website of their page address: 62 
   // Due later than all 62, on three different pages, with no website either.
   const others = await insertDueSeries(3);
   await runSchedulerOk();
-  const sent = idsOf(await takeJobs());
+  const sent = await idsOf(await takeJobs());
   assert.equal(sent.filter((id) => same.includes(id)).length, CAP, 'the page with 62 due Watches did not get exactly 60 jobs');
   assert.deepEqual(new Set(sent.filter((id) => others.includes(id))), new Set(others), 'the other pages did not all get their job');
 });
@@ -239,11 +257,11 @@ test('[R5] a run refuses an unknown value of SCHEDULER_SPREAD_DELAYS, names it a
   const result = await withScheduler({ [SETTING]: 'sometimes' }, (files) => runScheduler(files));
   assert.notEqual(result.code, 0, 'the run succeeded');
   assert.ok(result.output.includes(SETTING), result.output.slice(-1500));
-  assert.deepEqual(idsOf(await takeJobs()), [], 'a job was sent');
+  assert.deepEqual(await idsOf(await takeJobs()), [], 'a job was sent');
   assert.deepEqual(await dueTimes([id]), before, 'the due time moved');
   await clearSchedulerRecord();
   await runSchedulerOk();
-  assert.deepEqual(idsOf(await takeJobs()), [id]);
+  assert.deepEqual(await idsOf(await takeJobs()), [id]);
 });
 
 // Leaves delayed jobs on the queue: keep it last.

@@ -100,7 +100,11 @@ export async function loadTestReport(dataSource: DataSource, since: string, judg
     [since],
   );
   const [{ overdue, active }] = await dataSource.query(
-    `SELECT count(*) FILTER (WHERE w.next_due_at < now() - interval '1 minute')::int AS overdue, count(*)::int AS active
+    `SELECT count(*) FILTER (WHERE EXISTS (
+         SELECT 1 FROM jobs j JOIN job_executions e ON e.job_id = j.id
+         WHERE j.params @> jsonb_build_object('watchId', w.id) AND e.status IN ('pending', 'retrying')
+           AND e.scheduled_at < now() - interval '1 minute'))::int AS overdue,
+       count(*)::int AS active
      FROM watches w ${OF_LOAD_TEST} AND w.status = 'active'`,
   );
   const [alerts] = await dataSource.query(

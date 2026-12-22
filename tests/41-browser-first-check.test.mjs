@@ -466,7 +466,7 @@ test('[R15] a first Check that needs the browser completes while plain-check job
     await sleep(PLAIN_POLL_LEFTOVER);
     await purgePlainQueue();
     for (let count = 0; count < 20; count += 1) {
-      await sendPlainJob({ watchId: randomUUID(), dueAt: new Date().toISOString() });
+      await sendPlainJob({ executionId: randomUUID(), attempt: 1 });
     }
     const [{ row }] = await outcomesOf([{ name: 'first Check', markup: filled('ahead of the others') }]);
     assertValue(row, 'ahead of the others', 'browser');
@@ -544,9 +544,9 @@ test('[R19] a browser that cannot start saves nothing and the job stays queued u
         const page = await setAnswers([{ body: filled('19.99') }]);
         const id = await pendingWatch(page.address);
         const before = await watchRow(id);
-        await sendJob(id);
+        const job = await sendJob(id);
         await waitForDeadLetter(FIRST);
-        assert.deepEqual(await deadJobs(FIRST), [{ watchId: id }]);
+        assert.deepEqual(await deadJobs(FIRST), [job]);
         assert.equal(await requestCount(page.path), TRIES, 'not one plain request for each delivery');
         assert.deepEqual(await watchRow(id), before, 'something was saved');
         assert.deepEqual([before.observed_value, before.failure_reason, before.reading_method], [null, null, null]);

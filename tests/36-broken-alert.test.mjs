@@ -51,7 +51,7 @@ async function insertBroken({
   const session = await signIn();
   const watchId = await insertWatch({ status: 'broken', address, baseline: value, due: null });
   await ownedBy(session, watchId);
-  await sql(`update watches set failure_count = 5, failure_reason = '${reason}' where ${idOf(watchId)}`);
+  await sql(`update watches set failure_reason = '${reason}' where ${idOf(watchId)}`);
   const [alertId] = await sql(`with i as (insert into alerts (watch_id, type) values ('${watchId}', 'broken')
     returning id) select id from i`);
   return { watchId, alertId, value, address, email: session.account.email };
@@ -164,7 +164,7 @@ test('[R20][R17] the 5th Failure in the check worker notifies the sender: the em
   await waitForSent(id);
   assert.equal((await watchRow(id)).status, 'broken');
   await sleep(2000);
-  assert.equal((await messages()).length, 1, `more than one email after job ${job.dueAt}`);
+  assert.equal((await messages()).length, 1, `more than one email after execution ${job.executionId}`);
 });
 
 test('[R20] a Broken Alert that fails to send is counted and retried like others, while Change Alerts are still sent', async () => {
@@ -237,11 +237,14 @@ test('[R21] the migration gives existing Watches a failure count of 0 and keeps 
   await composeOk(['stop', 'check-worker'], { files: withShop() });
   const hasColumn = async () => (await sql(`select count(*) from information_schema.columns
     where table_name = 'watches' and column_name = 'failure_count'`))[0] === '1';
-  assert.ok(await hasColumn(), 'watches has no failure_count column');
   const typeorm = (args) => composeOk(['run', '--rm', '--no-deps', 'migrate', ...args], { files: withShop() });
-  for (let reverted = 0; reverted < 10 && (await hasColumn()); reverted += 1) {
-    await typeorm(['npx', 'typeorm', 'migration:revert', '-d', 'dist/database/data-source.js']);
-  }
+  const revert = () => typeorm(['npx', 'typeorm', 'migration:revert', '-d', 'dist/database/data-source.js']);
+  // The job scheduler moved the count from the Watch to its job's executions: reverting that brings the
+  // column back, and reverting further removes it again.
+  assert.ok(!(await hasColumn()), 'watches still has a failure_count column');
+  for (let reverted = 0; reverted < 10 && !(await hasColumn()); reverted += 1) await revert();
+  assert.ok(await hasColumn(), 'reverting the job scheduler did not bring the failure_count column back');
+  for (let reverted = 0; reverted < 10 && (await hasColumn()); reverted += 1) await revert();
   assert.ok(!(await hasColumn()), 'reverting did not remove the failure_count column');
 
   const old = await insertAlert();
